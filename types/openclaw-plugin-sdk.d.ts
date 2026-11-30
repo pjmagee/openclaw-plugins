@@ -21,9 +21,16 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     description: string;
     /** JSON Schema for the tool parameters */
     parameters: Record<string, unknown>;
+    /**
+     * 2026.11.x: keep the tool directly visible instead of cataloguing it behind
+     * Tool Search (`tool_search` / `dispatch_action`).
+     */
+    catalogMode?: "direct-only";
     execute(
       id: string,
       params: Record<string, unknown>,
+      /** Aborted when the run is cancelled. */
+      signal?: AbortSignal,
     ): Promise<OpenClawToolResult> | OpenClawToolResult;
   };
 

@@ -1,0 +1,43 @@
+{
+  "id": "ark-search",
+  "name": "ARK Search (Grok)",
+  "version": "0.1.0",
+  "description": "ark_search: Grok web search focused on ARK: Survival Ascended sources (ark.wiki.gg, CurseForge, Reddit, official forums). Returns a cited answer.",
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "model": {
+        "type": "string",
+        "description": "xAI model that runs the search (default grok-4.3, the cheapest that searches well)"
+      },
+      "endpoint": {
+        "type": "string",
+        "description": "xAI Responses endpoint (default https://api.x.ai/v1/responses)"
+      },
+      "apiKeyCommand": {
+        "type": "string",
+        "description": "Command that prints the xAI API key on stdout. Falls back to the XAI_API_KEY environment variable."
+      },
+      "timeoutSeconds": {
+        "type": "number",
+        "description": "Per-search timeout (default 120). Grok runs several searches per call, 20-60s is normal."
+      },
+      "domains": {
+        "type": "array",
+        "items": { "type": "string" },
+        "maxItems": 5,
+        "description": "Domains for focus \"ark\" (xAI allows at most 5)."
+      }
+    }
+  },
+  "contracts": {
+    "tools": [
+      "ark_search"
+    ]
+  }
+}

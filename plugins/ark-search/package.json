@@ -1,0 +1,33 @@
+{
+  "name": "openclaw-ark-search",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OpenClaw plugin: ark_search, a Grok (xAI) web search focused on ARK: Survival Ascended sources, returning one cited answer",
+  "license": "MIT",
+  "author": "Patrick Magee",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pjmagee/openclaw-plugins.git",
+    "directory": "plugins/ark-search"
+  },
+  "files": [
+    "index.ts",
+    "dist/",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "ark",
+    "ark-survival-ascended",
+    "xai",
+    "grok",
+    "web-search"
+  ],
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
