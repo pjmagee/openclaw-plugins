@@ -59,7 +59,7 @@ accepts, for example `{ "cmd": "command", "name": "flourish", "args": "1" }`.
 Follow calls the manager's follow endpoints:
 
 - `POST /companions/:name/follow` and `POST /companions/:name/stop-follow`
-- `POST /companions/party/follow` and `POST /companions/party/stop`
+- `POST /party/follow` and `POST /party/stop`
 
 The body is `{ "target": "<leader>" }` for the follow calls. When a route
 answers **404** because it is not deployed yet, the plugin falls back to

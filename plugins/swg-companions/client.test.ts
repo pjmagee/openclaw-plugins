@@ -259,7 +259,7 @@ describe("tools against a fake manager", () => {
 
   it("uses the follow routes when they exist", async () => {
     const fake = await startFake((hit, res) => {
-      if (hit.path === "/companions/party/follow") send(res, 200, { companions: [lyra] });
+      if (hit.path === "/party/follow") send(res, 200, { companions: [lyra] });
       else if (hit.path === "/companions/Lyra/follow") send(res, 200, { companion: lyra });
       else send(res, 500, { error: "unexpected" });
     });
@@ -267,7 +267,7 @@ describe("tools against a fake manager", () => {
     const one = await call(fake.baseUrl, "swg_companions_follow", { leader: "Dele", companions: ["Lyra"] });
     expect(party).toContain("party endpoint");
     expect(one).toContain("endpoint");
-    expect(fake.hits.map((hit) => hit.path)).toEqual(["/companions/party/follow", "/companions/Lyra/follow"]);
+    expect(fake.hits.map((hit) => hit.path)).toEqual(["/party/follow", "/companions/Lyra/follow"]);
     expect(fake.hits[0]?.body).toEqual({ target: "Dele" });
     expect(fake.hits[1]?.body).toEqual({ target: "Dele" });
   });

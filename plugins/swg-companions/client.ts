@@ -136,16 +136,16 @@ export class CompanionClient {
     return { name, via: "endpoint", body: this.unwrap(res, name) };
   }
 
-  /** POST /companions/party/follow. A missing route follows each companion. */
+  /** POST /party/follow. A missing route follows each companion. */
   async partyFollow(leader: string): Promise<PartyResult> {
-    const res = await this.request("POST", "/companions/party/follow", { target: leader });
+    const res = await this.request("POST", "/party/follow", { target: leader });
     if (!isMissingRoute(res)) return { via: "endpoint", body: this.unwrap(res) };
     return { via: "fallback", results: await this.eachCompanion((name) => this.follow(name, leader)) };
   }
 
-  /** POST /companions/party/stop. A missing route stop-follows each companion. */
+  /** POST /party/stop. A missing route stop-follows each companion. */
   async partyStop(): Promise<PartyResult> {
-    const res = await this.request("POST", "/companions/party/stop", {});
+    const res = await this.request("POST", "/party/stop", {});
     if (!isMissingRoute(res)) return { via: "endpoint", body: this.unwrap(res) };
     return { via: "fallback", results: await this.eachCompanion((name) => this.stopFollow(name)) };
   }
