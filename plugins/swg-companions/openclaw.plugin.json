@@ -1,0 +1,42 @@
+{
+  "id": "swg-companions",
+  "name": "SWG Companions",
+  "version": "0.1.0",
+  "description": "Drive headless Star Wars Galaxies companion characters through the local companion manager: list, start, stop, profile, leader, follow, chat, and invite.",
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "baseUrl": {
+        "type": "string",
+        "description": "Companion manager base URL (default http://127.0.0.1:8787). The manager binds loopback only, so this must be an address the gateway process can open."
+      },
+      "tokenCommand": {
+        "type": "string",
+        "description": "Shell command that prints the bearer token on stdout. Falls back to the COMPANION_MANAGER_TOKEN environment variable. The token is never logged or returned to the model."
+      },
+      "timeoutMs": {
+        "type": "number",
+        "description": "HTTP timeout in milliseconds (default 30000). Start-all waits out the manager's stagger inside that one request."
+      }
+    }
+  },
+  "contracts": {
+    "tools": [
+      "swg_companions_list",
+      "swg_companions_start",
+      "swg_companions_stop",
+      "swg_companions_profile",
+      "swg_companions_leader",
+      "swg_companions_command",
+      "swg_companions_follow",
+      "swg_companions_stop_follow",
+      "swg_companions_chat",
+      "swg_companions_invite"
+    ]
+  }
+}

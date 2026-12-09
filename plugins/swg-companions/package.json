@@ -1,0 +1,35 @@
+{
+  "name": "openclaw-swg-companions",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OpenClaw plugin: drive headless Star Wars Galaxies companions through the companion manager HTTP API",
+  "license": "MIT",
+  "author": "Patrick Magee",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pjmagee/openclaw-plugins.git",
+    "directory": "plugins/swg-companions"
+  },
+  "files": [
+    "index.ts",
+    "client.ts",
+    "format.ts",
+    "tools.ts",
+    "dist/",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "swg",
+    "swgemu",
+    "star-wars-galaxies",
+    "companions"
+  ],
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
