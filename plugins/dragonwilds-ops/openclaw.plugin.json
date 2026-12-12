@@ -1,0 +1,122 @@
+{
+  "id": "dragonwilds-ops",
+  "name": "Dragonwilds Server Ops",
+  "version": "0.1.0",
+  "description": "Status, logs, Steam patch notes, save backups and restarts for RuneScape: Dragonwilds dedicated servers. Each agent is bound to exactly one server by agent id; no tool takes a server argument.",
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "agents": {
+        "type": "object",
+        "description": "agentId -> the ONE server that agent may operate. Agents not listed get no dragonwilds_* tools.",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "container",
+            "world",
+            "composeDir",
+            "serverDir",
+            "savePath",
+            "backupDir",
+            "agentBackupHost",
+            "agentBackupInner"
+          ],
+          "properties": {
+            "container": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$",
+              "description": "Docker container name of the game server"
+            },
+            "world": {
+              "type": "string",
+              "minLength": 1,
+              "description": "World display name, e.g. PBIGS WORLD"
+            },
+            "composeDir": {
+              "type": "string",
+              "description": "Compose project dir as the gateway sees it (must contain docker-compose.yml); used by restart mode=recreate"
+            },
+            "serverDir": {
+              "type": "string",
+              "description": "HOST path of the server dir (holds .last_backup_date). Mounted read-only into a throwaway container"
+            },
+            "savePath": {
+              "type": "string",
+              "description": "HOST path of the save dir to back up. Mounted read-only into a throwaway container"
+            },
+            "backupDir": {
+              "type": "string",
+              "description": "HOST path where backups are written (the game's own scheduled backups live here too)"
+            },
+            "agentBackupHost": {
+              "type": "string",
+              "description": "HOST path of the agent workspace backups dir; a second copy lands here so the agent can attach it"
+            },
+            "agentBackupInner": {
+              "type": "string",
+              "description": "agentBackupHost as the gateway sees it; the path reported for the message tool's filePath"
+            },
+            "keepBackups": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "On-demand backups kept in backupDir at create time (default 10)"
+            },
+            "agentBackupKeep": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "On-demand backups kept in the agent workspace copy (default 2)"
+            },
+            "copypartyUrl": {
+              "type": "string",
+              "description": "Link to backupDir, offered when a backup is too large to attach"
+            },
+            "discordMaxMb": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "description": "Discord upload limit for this guild in MB (default 10)"
+            }
+          }
+        }
+      },
+      "dockerPath": {
+        "type": "string",
+        "description": "Docker CLI inside the gateway (default /usr/bin/docker); talks to the host via /var/run/docker.sock"
+      },
+      "composePath": {
+        "type": "string",
+        "description": "Docker Compose v2 binary, run standalone (default /root/.openclaw/cli-plugins/docker-compose). If missing or broken, recreate falls back to restart"
+      },
+      "steamAppId": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Steam app id for patch notes (default 1374490, RuneScape: Dragonwilds)"
+      },
+      "newsCount": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10,
+        "description": "Posts returned by dragonwilds_news when the model does not ask for a count (default 3)"
+      },
+      "newsMaxLength": {
+        "type": "integer",
+        "minimum": 100,
+        "description": "Steam maxlength per post body in characters (default 1500)"
+      }
+    }
+  },
+  "contracts": {
+    "tools": [
+      "dragonwilds_status",
+      "dragonwilds_news",
+      "dragonwilds_logs",
+      "dragonwilds_backup",
+      "dragonwilds_restart"
+    ]
+  }
+}

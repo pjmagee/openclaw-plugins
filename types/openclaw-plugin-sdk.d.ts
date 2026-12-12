@@ -34,6 +34,26 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     ): Promise<OpenClawToolResult> | OpenClawToolResult;
   };
 
+  /**
+   * What a tool factory receives, per agent run. Subset of the context built by
+   * resolveOpenClawPluginToolInputs (2026.12.10, dist/openclaw-plugin-tools-*.mjs):
+   * `agentId` is resolved by the gateway from the run's session key
+   * (`agent:<id>:…`), falling back to the default agent — never from model input.
+   */
+  export type OpenClawPluginToolContext = {
+    agentId?: string;
+    sessionKey?: string;
+    sessionId?: string;
+    runId?: string;
+    workspaceDir?: string;
+    agentDir?: string;
+    [key: string]: unknown;
+  };
+
+  export type OpenClawToolFactory = (
+    ctx: OpenClawPluginToolContext,
+  ) => OpenClawToolDefinition | OpenClawToolDefinition[] | null | undefined;
+
   export type OpenClawPluginApi = {
     /** Value of plugins.entries.<id>.config from openclaw.json (unvalidated shape) */
     pluginConfig?: unknown;
@@ -42,9 +62,14 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
       warn?: (msg: string) => void;
       error?: (msg: string) => void;
     };
+    /**
+     * Static tool, or a factory called per agent run. A factory must name the
+     * tools it can return in `name`/`names` (each also listed in the manifest's
+     * contracts.tools); returning null offers no tool to that run.
+     */
     registerTool(
-      tool: OpenClawToolDefinition,
-      opts?: { optional?: boolean },
+      tool: OpenClawToolDefinition | OpenClawToolFactory,
+      opts?: { optional?: boolean; name?: string; names?: string[] },
     ): void;
     /**
      * Register a realtime voice provider (see openclaw/plugin-sdk/realtime-voice).
