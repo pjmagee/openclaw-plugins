@@ -1,0 +1,96 @@
+{
+  "id": "media-ops",
+  "name": "Media Ops (Sonarr, Radarr, Plex, NZBGet)",
+  "version": "0.1.0",
+  "description": "Typed tools for a media agent: Sonarr/Radarr find, add and confirmed removal, read-only Plex, NZBGet health and confirmed queue edits. Credentials are SecretInputs resolved by the gateway.",
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "$defs": {
+      "secretRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": { "type": "string", "enum": ["env", "file", "exec", "store"] },
+          "provider": { "type": "string" },
+          "id": { "type": "string" }
+        },
+        "required": ["source", "provider", "id"]
+      },
+      "secretInput": {
+        "anyOf": [
+          { "type": "string", "minLength": 1 },
+          { "$ref": "#/$defs/secretRef" }
+        ]
+      }
+    },
+    "properties": {
+      "sonarr": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string", "description": "Sonarr base URL (default http://172.17.0.1:8989)" },
+          "apiKey": { "$ref": "#/$defs/secretInput", "description": "Sonarr API key: a SecretRef or a plain string" }
+        }
+      },
+      "radarr": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string", "description": "Radarr base URL (default http://172.17.0.1:7878)" },
+          "apiKey": { "$ref": "#/$defs/secretInput", "description": "Radarr API key: a SecretRef or a plain string" }
+        }
+      },
+      "plex": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string", "description": "Plex Media Server base URL (default http://172.17.0.1:32400)" },
+          "token": { "$ref": "#/$defs/secretInput", "description": "X-Plex-Token: a SecretRef or a plain string" }
+        }
+      },
+      "nzbget": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string", "description": "NZBGet base URL, without /jsonrpc (default http://172.17.0.1:6789)" },
+          "username": { "type": "string", "description": "NZBGet control username (default nzbget)" },
+          "password": { "$ref": "#/$defs/secretInput", "description": "NZBGet control password: a SecretRef or a plain string" }
+        }
+      }
+    }
+  },
+  "configContracts": {
+    "secretInputs": {
+      "paths": [
+        { "path": "sonarr.apiKey", "expected": "string", "ownerKind": "capability" },
+        { "path": "radarr.apiKey", "expected": "string", "ownerKind": "capability" },
+        { "path": "plex.token", "expected": "string", "ownerKind": "capability" },
+        { "path": "nzbget.password", "expected": "string", "ownerKind": "capability" }
+      ]
+    }
+  },
+  "uiHints": {
+    "sonarr.apiKey": { "label": "Sonarr API key", "sensitive": true },
+    "radarr.apiKey": { "label": "Radarr API key", "sensitive": true },
+    "plex.token": { "label": "Plex token", "sensitive": true },
+    "nzbget.password": { "label": "NZBGet password", "sensitive": true }
+  },
+  "contracts": {
+    "tools": [
+      "media_status",
+      "media_arr_find",
+      "media_arr_remove",
+      "media_arr_api",
+      "media_plex_search",
+      "media_plex_get",
+      "media_nzbget_health",
+      "media_nzbget_query",
+      "media_nzbget_edit"
+    ]
+  }
+}

@@ -22,6 +22,7 @@ validation, `api.registerTool`, and text-result tool implementations.
 | [`ark-search`](plugins/ark-search) | `ark_search`: Grok web search focused on ARK: Survival Ascended sources (wiki, CurseForge, Reddit), returning one cited answer. Scoped to the agents that allow it | xAI API key |
 | [`teamspeak-status`](plugins/teamspeak-status) | `teamspeak_status`: who is on a TeamSpeak 3 server and whether it is up, from the server's logs via Docker. Nicknames only, no ServerQuery login, so an agent needs no `exec` for it | the official `teamspeak` container |
 | [`dragonwilds-ops`](plugins/dragonwilds-ops) | Status, logs, Steam patch notes, save backups and restarts for RuneScape: Dragonwilds servers. Each agent is bound to one server by agent id, and no tool takes a server argument | Docker CLI + host socket in the gateway |
+| [`media-ops`](plugins/media-ops) | Sonarr, Radarr, Plex (read-only) and NZBGet as typed tools for a media agent: find, add, confirmed removal, download health. Credentials are SecretRefs; destructive calls need a preview in an earlier turn | Sonarr, Radarr, Plex, NZBGet |
 | [`xai-realtime-voice`](plugins/xai-realtime-voice) | The full wake-gated Grok voice stack for Discord: local wake-gating, mic presence, working-cue audio, speech-ducking integration — with the runtime patches stock 2026.7.x needs, documented honestly | xAI API key; the wake gate above; [patches](plugins/xai-realtime-voice/patches) for the gated flow |
 
 ## Installing

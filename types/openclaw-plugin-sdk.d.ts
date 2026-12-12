@@ -44,6 +44,7 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     agentId?: string;
     sessionKey?: string;
     sessionId?: string;
+    /** Identifies one agent run (turn). */
     runId?: string;
     workspaceDir?: string;
     agentDir?: string;
@@ -53,6 +54,7 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
   export type OpenClawToolFactory = (
     ctx: OpenClawPluginToolContext,
   ) => OpenClawToolDefinition | OpenClawToolDefinition[] | null | undefined;
+  export type OpenClawPluginToolFactory = OpenClawToolFactory;
 
   export type OpenClawPluginApi = {
     /** Value of plugins.entries.<id>.config from openclaw.json (unvalidated shape) */
@@ -61,6 +63,11 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
       info?: (msg: string) => void;
       warn?: (msg: string) => void;
       error?: (msg: string) => void;
+    };
+    /** Live gateway runtime. `config.current()` is the prepared (secret-resolved) config. */
+    runtime?: {
+      config?: { current?: () => unknown };
+      [key: string]: unknown;
     };
     /**
      * Static tool, or a factory called per agent run. A factory must name the
@@ -79,6 +86,20 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     /** Gateway event hooks (subagent_ended, session lifecycle, …). */
     on(event: string, handler: (event: any, ctx: any) => void): void;
   };
+}
+
+/**
+ * Secret-input runtime helpers (2026.12.10, dist/plugin-sdk/secret-input-runtime.js).
+ * getPreparedPluginSecretInput returns the gateway-resolved value of a SecretRef
+ * at plugins.entries.<pluginId>.config.<path>, only when called inside that
+ * plugin's own invocation scope and only for paths the manifest declares under
+ * configContracts.secretInputs. `revision` is the secrets snapshot revision.
+ */
+declare module "openclaw/plugin-sdk/secret-input-runtime" {
+  export function getPreparedPluginSecretInput(
+    pluginId: string,
+    path: string,
+  ): { value?: string; revision?: unknown };
 }
 
 /**

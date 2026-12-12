@@ -1,0 +1,48 @@
+{
+  "name": "openclaw-media-ops",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OpenClaw plugin: Sonarr, Radarr, Plex (read-only) and NZBGet as typed agent tools, with SecretRef credentials and enforced delete confirmation",
+  "license": "MIT",
+  "author": "Patrick Magee",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pjmagee/openclaw-plugins.git",
+    "directory": "plugins/media-ops"
+  },
+  "files": [
+    "index.ts",
+    "arr.ts",
+    "config.ts",
+    "confirm.ts",
+    "nzbget.ts",
+    "plex.ts",
+    "secrets.ts",
+    "util.ts",
+    "dist/",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "sonarr",
+    "radarr",
+    "plex",
+    "nzbget",
+    "media"
+  ],
+  "peerDependencies": {
+    "openclaw": ">=2026.12.10"
+  },
+  "peerDependenciesMeta": {
+    "openclaw": {
+      "optional": true
+    }
+  },
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
