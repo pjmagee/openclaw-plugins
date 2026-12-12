@@ -1,0 +1,35 @@
+{
+  "name": "openclaw-dragonwilds-ops",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OpenClaw plugin: status, logs, patch notes, backups and restarts for one RuneScape: Dragonwilds dedicated server per agent, scoped by agent id",
+  "license": "MIT",
+  "author": "Patrick Magee",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pjmagee/openclaw-plugins.git",
+    "directory": "plugins/dragonwilds-ops"
+  },
+  "files": [
+    "index.ts",
+    "scope.ts",
+    "run.ts",
+    "news.ts",
+    "dist/",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "dragonwilds",
+    "runescape",
+    "docker",
+    "game-server"
+  ],
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
