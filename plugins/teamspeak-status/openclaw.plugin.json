@@ -1,0 +1,41 @@
+{
+  "id": "teamspeak-status",
+  "name": "TeamSpeak Status",
+  "version": "0.1.0",
+  "description": "teamspeak_status: who is on a TeamSpeak 3 server and whether it is up, read from the server's logs via Docker. Nicknames only, no ServerQuery login.",
+  "enabledByDefault": false,
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "container": {
+        "type": "string",
+        "description": "Name of the TeamSpeak 3 server container (default teamspeak)"
+      },
+      "logDir": {
+        "type": "string",
+        "description": "Log directory inside that container (default /var/ts3server/logs, the official teamspeak image)"
+      },
+      "serverName": {
+        "type": "string",
+        "description": "Server name shown in the result and the tool description (default TeamSpeak)"
+      },
+      "dockerBin": {
+        "type": "string",
+        "description": "Docker CLI the Gateway runs (default docker, from PATH)"
+      },
+      "timeoutMs": {
+        "type": "number",
+        "description": "Timeout per docker call in milliseconds (default 15000)"
+      }
+    }
+  },
+  "contracts": {
+    "tools": [
+      "teamspeak_status"
+    ]
+  }
+}

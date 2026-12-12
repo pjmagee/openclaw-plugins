@@ -1,0 +1,32 @@
+{
+  "name": "openclaw-teamspeak-status",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "OpenClaw plugin: teamspeak_status, who is on a TeamSpeak 3 server, from its logs via Docker (nicknames only, no ServerQuery)",
+  "license": "MIT",
+  "author": "Patrick Magee",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pjmagee/openclaw-plugins.git",
+    "directory": "plugins/teamspeak-status"
+  },
+  "files": [
+    "index.ts",
+    "status.ts",
+    "dist/",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "keywords": [
+    "openclaw",
+    "openclaw-plugin",
+    "teamspeak",
+    "ts3",
+    "docker"
+  ],
+  "openclaw": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
