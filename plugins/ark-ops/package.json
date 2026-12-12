@@ -1,6 +1,6 @@
 {
   "name": "openclaw-ark-ops",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "OpenClaw plugin: one asa tool for an ARK: Survival Ascended dedicated server (status, config, mods, backups, events, maps, RCON, guarded restarts), no shell",
   "license": "MIT",

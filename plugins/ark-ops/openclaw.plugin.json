@@ -1,7 +1,7 @@
 {
   "id": "ark-ops",
   "name": "ARK Server Ops",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "One asa tool for an ARK: Survival Ascended dedicated server: status, players, logs, validated config and mod changes, backups, events, map switches, RCON and guarded restarts. Runs the bundled asa.mjs with an argument list (no shell); only the configured agent gets the tool.",
   "enabledByDefault": false,
   "activation": {

@@ -70,12 +70,27 @@ const HOST_OUTBOX = `${C.hostWs}/outbox`;
 // workspace, so it cannot clear the lock or the restart window.
 const STATE = '/root/.openclaw/ark-ops/state';
 const OLD_STATE = `${C.ws}/state`;
-try {
-  if (!fs.existsSync(STATE) && fs.existsSync(OLD_STATE)) {
-    fs.mkdirSync(path.dirname(STATE), { recursive: true });
+// One-time move of the pre-plugin state. rename() fails across filesystems (EXDEV), so
+// fall back to copy-then-remove; never start silently empty while the old state exists,
+// or the restart window, config history and audit trail would be lost.
+function migrateState() {
+  if (fs.existsSync(STATE) || !fs.existsSync(OLD_STATE)) return;
+  fs.mkdirSync(path.dirname(STATE), { recursive: true });
+  try {
     fs.renameSync(OLD_STATE, STATE);
+  } catch (e) {
+    if (fs.existsSync(STATE) && !fs.existsSync(OLD_STATE)) return; // another run moved it
+    if (e.code !== 'EXDEV') throw e;
+    const tmp = `${STATE}.migrating-${process.pid}`;
+    fs.cpSync(OLD_STATE, tmp, { recursive: true, preserveTimestamps: true });
+    fs.renameSync(tmp, STATE);
+    fs.rmSync(OLD_STATE, { recursive: true, force: true });
   }
-} catch { /* first run without old state, or a race with another run: either way STATE is used */ }
+}
+try { migrateState(); } catch (e) {
+  console.error(`ERROR: could not move old state ${OLD_STATE} -> ${STATE}: ${e.message}`);
+  process.exit(5);
+}
 const HISTORY = `${STATE}/config-history`;
 const AUDIT = `${STATE}/audit.jsonl`;
 const LOCK = `${STATE}/asa.lock`;
