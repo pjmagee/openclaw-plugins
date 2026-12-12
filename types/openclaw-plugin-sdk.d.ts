@@ -34,6 +34,23 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     ): Promise<OpenClawToolResult> | OpenClawToolResult;
   };
 
+  /**
+   * Context a tool factory receives each time the gateway builds an agent's
+   * tool set (2026.12.10: per run). Only the fields these plugins read.
+   */
+  export type OpenClawPluginToolContext = {
+    agentId?: string;
+    sessionKey?: string;
+    sessionId?: string;
+    /** Identifies one agent run (turn). */
+    runId?: string;
+    [key: string]: unknown;
+  };
+
+  export type OpenClawPluginToolFactory = (
+    ctx: OpenClawPluginToolContext,
+  ) => OpenClawToolDefinition | OpenClawToolDefinition[] | null | undefined;
+
   export type OpenClawPluginApi = {
     /** Value of plugins.entries.<id>.config from openclaw.json (unvalidated shape) */
     pluginConfig?: unknown;
@@ -42,9 +59,18 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
       warn?: (msg: string) => void;
       error?: (msg: string) => void;
     };
+    /** Live gateway runtime. `config.current()` is the prepared (secret-resolved) config. */
+    runtime?: {
+      config?: { current?: () => unknown };
+      [key: string]: unknown;
+    };
+    /**
+     * A factory must name its tools in opts.names (each also listed in the
+     * manifest's contracts.tools).
+     */
     registerTool(
-      tool: OpenClawToolDefinition,
-      opts?: { optional?: boolean },
+      tool: OpenClawToolDefinition | OpenClawPluginToolFactory,
+      opts?: { optional?: boolean; name?: string; names?: string[] },
     ): void;
     /**
      * Register a realtime voice provider (see openclaw/plugin-sdk/realtime-voice).
@@ -54,6 +80,20 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     /** Gateway event hooks (subagent_ended, session lifecycle, …). */
     on(event: string, handler: (event: any, ctx: any) => void): void;
   };
+}
+
+/**
+ * Secret-input runtime helpers (2026.12.10, dist/plugin-sdk/secret-input-runtime.js).
+ * getPreparedPluginSecretInput returns the gateway-resolved value of a SecretRef
+ * at plugins.entries.<pluginId>.config.<path>, only when called inside that
+ * plugin's own invocation scope and only for paths the manifest declares under
+ * configContracts.secretInputs. `revision` is the secrets snapshot revision.
+ */
+declare module "openclaw/plugin-sdk/secret-input-runtime" {
+  export function getPreparedPluginSecretInput(
+    pluginId: string,
+    path: string,
+  ): { value?: string; revision?: unknown };
 }
 
 /**

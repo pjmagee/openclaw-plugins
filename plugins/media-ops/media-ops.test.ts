@@ -1,0 +1,389 @@
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { OpenClawPluginApi, OpenClawToolDefinition } from "openclaw/plugin-sdk/plugin-entry";
+import register from "./index.ts";
+import { formatMatches, matchByTitle, removePaths } from "./arr.ts";
+import { ConfirmGate, PREVIEW_TTL_MS } from "./confirm.ts";
+import { isProblem, summarizeHealth } from "./nzbget.ts";
+import { summarizeSearch } from "./plex.ts";
+import { resolveSecret } from "./secrets.ts";
+import { redactSecretFields, scrub } from "./util.ts";
+
+const SONARR_KEY = "sonarr-key-0123456789";
+
+// ------------------------------------------------------------------ fixtures
+
+type Factory = (ctx: Record<string, unknown>) => OpenClawToolDefinition;
+
+function load(config: unknown, live?: unknown) {
+  const tools = new Map<string, OpenClawToolDefinition | Factory>();
+  const api: OpenClawPluginApi = {
+    pluginConfig: config,
+    runtime: live === undefined ? undefined : { config: { current: () => live } },
+    registerTool(tool, opts) {
+      if (typeof tool === "function") tools.set(opts!.names![0], tool as unknown as Factory);
+      else tools.set(tool.name, tool);
+    },
+    registerRealtimeVoiceProvider() {},
+    on() {},
+  };
+  register(api);
+  const tool = (name: string, ctx: Record<string, unknown> = {}) => {
+    const t = tools.get(name)!;
+    return typeof t === "function" ? t(ctx) : t;
+  };
+  const call = async (name: string, params: Record<string, unknown>, ctx?: Record<string, unknown>) =>
+    (await tool(name, ctx).execute("call", params)).content[0].text;
+  return { tools, call };
+}
+
+type Route = (url: URL, init: RequestInit) => { status: number; body?: unknown } | undefined;
+
+function stubFetch(route: Route) {
+  const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = [];
+  vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+    const url = new URL(input);
+    calls.push({ method: init.method ?? "GET", url: input, headers: (init.headers ?? {}) as Record<string, string> });
+    const r = route(url, init) ?? { status: 404, body: { message: "not found" } };
+    const text = r.body === undefined ? "" : typeof r.body === "string" ? r.body : JSON.stringify(r.body);
+    return new Response(text, { status: r.status });
+  });
+  return calls;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+// ------------------------------------------------------------------ manifest
+
+describe("manifest", () => {
+  it("declares every tool it registers and every secret path it resolves", async () => {
+    const manifest = JSON.parse(readFileSync(new URL("./openclaw.plugin.json", import.meta.url), "utf8"));
+    const { tools } = load({});
+    expect([...tools.keys()].sort()).toEqual([...manifest.contracts.tools].sort());
+    const paths = manifest.configContracts.secretInputs.paths.map((p: any) => p.path).sort();
+    expect(paths).toEqual(["nzbget.password", "plex.token", "radarr.apiKey", "sonarr.apiKey"]);
+    for (const p of manifest.configContracts.secretInputs.paths) expect(p.ownerKind).toBe("capability");
+  });
+});
+
+// ------------------------------------------------------------------ secrets
+
+describe("resolveSecret", () => {
+  const api = (pluginConfig: unknown, live?: unknown) =>
+    ({ pluginConfig, runtime: live === undefined ? undefined : { config: { current: () => live } } }) as OpenClawPluginApi;
+
+  it("accepts a plain string", async () => {
+    expect(await resolveSecret(api({ plex: { token: " abc " } }), "plex.token")).toEqual({ ok: true, value: "abc" });
+  });
+
+  it("prefers the gateway's resolved runtime config over the authored SecretRef", async () => {
+    const ref = { source: "exec", provider: "onepassword", id: "v/i/f" };
+    const live = { plugins: { entries: { "media-ops": { config: { plex: { token: "resolved" } } } } } };
+    expect(await resolveSecret(api({ plex: { token: ref } }, live), "plex.token")).toEqual({ ok: true, value: "resolved" });
+  });
+
+  it("reports an unresolved SecretRef without echoing it", async () => {
+    const ref = { source: "exec", provider: "onepassword", id: "vault/item/field" };
+    const r = await resolveSecret(api({ plex: { token: ref } }), "plex.token");
+    expect(r.ok).toBe(false);
+    expect(JSON.stringify(r)).not.toContain("vault/item/field");
+    expect(JSON.stringify(r)).toContain("not resolved");
+  });
+
+  it("reports a missing secret", async () => {
+    const r = await resolveSecret(api({}), "nzbget.password");
+    expect(r).toEqual({ ok: false, error: "plugins.entries.media-ops.config.nzbget.password is not set." });
+  });
+});
+
+describe("redaction", () => {
+  it("masks credential fields, including *arr settings arrays", () => {
+    const out = redactSecretFields({
+      apiKey: "k",
+      password: "p",
+      passwordConfirmation: "p",
+      title: "ok",
+      fields: [
+        { name: "apiKey", value: "indexer-key" },
+        { name: "baseUrl", value: "http://x" },
+      ],
+    }) as any;
+    expect(out.apiKey).toBe("[redacted]");
+    expect(out.password).toBe("[redacted]");
+    expect(out.passwordConfirmation).toBe("[redacted]");
+    expect(out.title).toBe("ok");
+    expect(out.fields[0].value).toBe("[redacted]");
+    expect(out.fields[1].value).toBe("http://x");
+  });
+
+  it("scrubs literal secret values from any text", () => {
+    expect(scrub(`url?key=${SONARR_KEY}&x=1`, [SONARR_KEY])).toBe("url?key=[redacted]&x=1");
+  });
+});
+
+// ------------------------------------------------------------------ confirm gate
+
+describe("ConfirmGate", () => {
+  it("refuses a confirm in the same run as the preview, accepts a later run once", () => {
+    const g = new ConfirmGate();
+    const a = { sessionKey: "s", runId: "r1" };
+    expect(g.checkConfirm(a, "x")).toMatch(/no matching preview/);
+    expect(g.recordPreview(a, "x")).toBe(true);
+    expect(g.checkConfirm(a, "x")).toMatch(/same turn/);
+    const b = { sessionKey: "s", runId: "r2" };
+    expect(g.checkConfirm(b, "x")).toBeNull();
+    g.consume(b, "x");
+    expect(g.checkConfirm(b, "x")).toMatch(/no matching preview/);
+  });
+
+  it("is scoped to the session and the action", () => {
+    const g = new ConfirmGate();
+    g.recordPreview({ sessionKey: "s1", runId: "r1" }, "x");
+    expect(g.checkConfirm({ sessionKey: "s2", runId: "r2" }, "x")).not.toBeNull();
+    expect(g.checkConfirm({ sessionKey: "s1", runId: "r2" }, "y")).not.toBeNull();
+  });
+
+  it("expires previews and fails closed without a run id", () => {
+    let t = 0;
+    const g = new ConfirmGate(() => t);
+    g.recordPreview({ sessionKey: "s", runId: "r1" }, "x");
+    t = PREVIEW_TTL_MS + 1;
+    expect(g.checkConfirm({ sessionKey: "s", runId: "r2" }, "x")).toMatch(/no matching preview/);
+    expect(g.recordPreview({ sessionKey: "s" }, "x")).toBe(false);
+    expect(g.checkConfirm({ sessionKey: "s" }, "x")).toMatch(/no session or run id/);
+  });
+});
+
+// ------------------------------------------------------------------ arr
+
+describe("arr-find matching", () => {
+  const items = [
+    { id: 1, title: "Dune", year: 2021, alternateTitles: [{ title: "Dune: Part One" }] },
+    { id: 2, title: "Dune", year: 1984 },
+    { id: 3, title: "The Matrix", year: 1999 },
+  ];
+
+  it("matches titles and alternate titles, sorted by year", () => {
+    expect(matchByTitle(items, "dune").map((i) => i.id)).toEqual([2, 1]);
+    expect(matchByTitle(items, "part one").map((i) => i.id)).toEqual([1]);
+  });
+
+  it("treats a trailing year as a filter", () => {
+    expect(matchByTitle(items, "Dune 2021").map((i) => i.id)).toEqual([1]);
+  });
+
+  it("prints the script's row format and caps at 15", () => {
+    const many = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, title: `T${i}`, year: 2000, hasFile: true }));
+    const out = formatMatches("radarr", many);
+    expect(out.split("\n")[0]).toBe("MATCHES 15 of 20 radarr");
+    expect(out).toContain("narrow the title");
+    expect(out).toContain('- id=1 year=2000 title="T0" monitored=undefined files=yes size=unknown externalId=? path=undefined');
+  });
+
+  it("builds the delete URLs the scripts used", () => {
+    expect(removePaths("radarr", { id: 5, deleteFiles: false, exclude: false }).del).toBe(
+      "/api/v3/movie/5?deleteFiles=false&addImportExclusion=false",
+    );
+    expect(removePaths("sonarr", { id: 7, deleteFiles: true, exclude: true }).del).toBe(
+      "/api/v3/series/7?deleteFiles=true&addImportListExclusion=true",
+    );
+  });
+});
+
+describe("media_arr_remove", () => {
+  const cfg = { sonarr: { url: "http://sonarr:8989", apiKey: SONARR_KEY } };
+
+  function sonarrWithSeries() {
+    let present = true;
+    const calls = stubFetch((url, init) => {
+      if (url.pathname === "/api/v3/series/42" && (init.method ?? "GET") === "GET") {
+        return present
+          ? { status: 200, body: { id: 42, title: "The Expanse", year: 2015, path: "/tv/The Expanse", statistics: { episodeFileCount: 62, episodeCount: 62, sizeOnDisk: 2147483648 } } }
+          : { status: 404 };
+      }
+      if (url.pathname === "/api/v3/series/42" && init.method === "DELETE") {
+        present = false;
+        return { status: 200, body: {} };
+      }
+      return undefined;
+    });
+    return calls;
+  }
+
+  it("previews without deleting, refuses same-turn confirm, deletes in a later turn", async () => {
+    const calls = sonarrWithSeries();
+    const { call } = load(cfg);
+    const turn1 = { sessionKey: "agent:media:discord", runId: "run-1" };
+    const turn2 = { sessionKey: "agent:media:discord", runId: "run-2" };
+
+    const preview = await call("media_arr_remove", { app: "sonarr", id: 42 }, turn1);
+    expect(preview).toContain('PREVIEW sonarr id=42 year=2015 title="The Expanse" files=62/62 episode files size=2147483648 (2.00 GiB)');
+    expect(preview).toContain("NOT DELETED");
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+
+    const same = await call("media_arr_remove", { app: "sonarr", id: 42, confirm: true }, turn1);
+    expect(same).toMatch(/refused: the preview was made in this same turn/);
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+
+    const done = await call("media_arr_remove", { app: "sonarr", id: 42, confirm: true, deleteFiles: true }, turn2);
+    expect(done).toContain("HTTP 200 DELETE /api/v3/series/42?deleteFiles=true&addImportListExclusion=false");
+    expect(done).toContain("DELETED");
+    expect(done).toContain("verify GET HTTP 404 /api/v3/series/42");
+
+    const again = await call("media_arr_remove", { app: "sonarr", id: 42, confirm: true }, { ...turn2, runId: "run-3" });
+    expect(again).toMatch(/refused: no matching preview/);
+  });
+
+  it("refuses a confirm with no preview at all", async () => {
+    const calls = sonarrWithSeries();
+    const { call } = load(cfg);
+    const out = await call("media_arr_remove", { app: "sonarr", id: 42, confirm: true }, { sessionKey: "s", runId: "r" });
+    expect(out).toMatch(/NOT DELETED — refused/);
+    expect(calls.length).toBe(0);
+  });
+});
+
+describe("media_arr_api", () => {
+  const cfg = { sonarr: { url: "http://sonarr:8989", apiKey: SONARR_KEY } };
+
+  it("sends the key as a header and redacts credentials in the response", async () => {
+    const calls = stubFetch((url) =>
+      url.pathname === "/api/v3/config/host"
+        ? { status: 200, body: { apiKey: SONARR_KEY, username: "u", password: "p", port: 8989, note: `echo ${SONARR_KEY}` } }
+        : undefined,
+    );
+    const { call } = load(cfg);
+    const out = await call("media_arr_api", { app: "sonarr", method: "GET", path: "/api/v3/config/host" });
+    expect(calls[0].headers["X-Api-Key"]).toBe(SONARR_KEY);
+    expect(calls[0].url).not.toContain(SONARR_KEY);
+    expect(out.startsWith("HTTP 200 GET sonarr /api/v3/config/host")).toBe(true);
+    expect(out).not.toContain(SONARR_KEY);
+    expect(out).toContain('"port": 8989');
+  });
+
+  it("will not delete library items", async () => {
+    const calls = stubFetch(() => ({ status: 200 }));
+    const { call } = load(cfg);
+    const out = await call("media_arr_api", { app: "sonarr", method: "DELETE", path: "/api/v3/series/1" }, { sessionKey: "s", runId: "r" });
+    expect(out).toMatch(/use media_arr_remove/);
+    expect(calls.length).toBe(0);
+  });
+
+  it("gates queue deletes behind a later-turn confirm", async () => {
+    const calls = stubFetch((url, init) => (init.method === "DELETE" && url.pathname === "/api/v3/queue/9" ? { status: 200 } : undefined));
+    const { call } = load(cfg);
+    const p = "/api/v3/queue/9?removeFromClient=true&blocklist=true";
+    expect(await call("media_arr_api", { app: "sonarr", method: "DELETE", path: p }, { sessionKey: "s", runId: "r1" })).toContain("NOT SENT");
+    expect(await call("media_arr_api", { app: "sonarr", method: "DELETE", path: p, confirm: true }, { sessionKey: "s", runId: "r1" })).toMatch(/refused/);
+    expect(calls.length).toBe(0);
+    const out = await call("media_arr_api", { app: "sonarr", method: "DELETE", path: p, confirm: true }, { sessionKey: "s", runId: "r2" });
+    expect(out).toContain(`HTTP 200 DELETE sonarr ${p}`);
+    expect(calls.length).toBe(1);
+  });
+
+  it("rejects paths outside /api/ and explains a missing key", async () => {
+    const { call } = load({});
+    expect(await call("media_arr_api", { app: "radarr", method: "GET", path: "http://evil/" })).toMatch(/path must start with \/api\//);
+    expect(await call("media_arr_api", { app: "radarr", method: "GET", path: "/api/v3/system/status" })).toBe(
+      "error: plugins.entries.media-ops.config.radarr.apiKey is not set.",
+    );
+  });
+});
+
+// ------------------------------------------------------------------ plex
+
+describe("plex", () => {
+  it("keeps only library items, filters by type, ranks movies first", () => {
+    const raw = {
+      MediaContainer: {
+        Hub: [
+          { Metadata: [{ type: "show", title: "Dune: Prophecy", librarySectionTitle: "TV Programmes", librarySectionID: 2, ratingKey: "7" }] },
+          { Metadata: [{ type: "movie", title: "Dune", year: 2021, librarySectionTitle: "Films", librarySectionID: 1, ratingKey: "5", Media: [{ videoResolution: "4k", Part: [{ file: "/movies/Dune.mkv" }] }] }] },
+          { Metadata: [{ type: "person", title: "Denis Villeneuve" }] },
+        ],
+      },
+    };
+    const all = summarizeSearch(raw, "Dune", "");
+    expect(all.count).toBe(2);
+    expect(all.matches[0]).toMatchObject({ type: "movie", library: "Films", videoResolution: "4k", file: "/movies/Dune.mkv" });
+    expect(all.message).toBe('Yes — 2 match(es) on Plex for "Dune".');
+    const shows = summarizeSearch(raw, "Dune", "show");
+    expect(shows.count).toBe(1);
+    expect(summarizeSearch({}, "Nope", "").message).toBe('No library matches on Plex for "Nope".');
+  });
+
+  it("media_plex_get is GET-only and keeps the token out of the URL", async () => {
+    const calls = stubFetch((url) => (url.pathname === "/identity" ? { status: 200, body: { MediaContainer: { machineIdentifier: "m" } } } : undefined));
+    const { call } = load({ plex: { url: "http://plex:32400", token: "plex-token-xyz" } });
+    const out = await call("media_plex_get", { path: "/identity" });
+    expect(out.startsWith("HTTP 200 GET plex /identity")).toBe(true);
+    expect(calls[0].method).toBe("GET");
+    expect(calls[0].url).toBe("http://plex:32400/identity");
+    expect(calls[0].headers["X-Plex-Token"]).toBe("plex-token-xyz");
+  });
+});
+
+// ------------------------------------------------------------------ nzbget
+
+describe("nzbget", () => {
+  it("classifies problem history items like nzbget-health.sh", () => {
+    expect(isProblem({ Status: "DELETED/MANUAL", FailedArticles: 9 })).toBe(false);
+    expect(isProblem({ Status: "FAILURE/HEALTH" })).toBe(true);
+    expect(isProblem({ Status: "SUCCESS/ALL", Health: 900, CriticalHealth: 950 })).toBe(true);
+    expect(isProblem({ Status: "SUCCESS/ALL", FailedArticles: 3 })).toBe(false);
+    expect(isProblem({ Status: "COPY", UnpackStatus: "FAILURE" })).toBe(true);
+    expect(isProblem({ Status: "SUCCESS/UNPACK" })).toBe(false);
+  });
+
+  it("summarises status, queue, problems and log lines", () => {
+    const out = summarizeHealth(
+      { DownloadRate: 2 * 1024 * 1024, DownloadPaused: false },
+      [{ NZBID: 1, NZBName: "a", Health: 1000, CriticalHealth: 900 }],
+      [
+        { NZBID: 2, NZBName: "b", Status: "FAILURE/PAR" },
+        { NZBID: 3, NZBName: "c", Status: "SUCCESS/ALL" },
+      ],
+      [
+        { Kind: "INFO", Text: "Collection b: article 4 missing, failed" },
+        { Kind: "INFO", Text: "nothing to see" },
+        { Kind: "ERROR", Text: "boom" },
+      ],
+      40,
+    );
+    expect(out.ok).toBe(false);
+    expect(out.server.downloadRateMBps).toBe(2);
+    expect(out.server.problemCount).toBe(1);
+    expect(out.problems[0]).toMatchObject({ id: 2, name: "b" });
+    expect(out.recentWarningsOrErrors.map((l) => l.text)).toEqual(["Collection b: article 4 missing, failed", "boom"]);
+  });
+
+  it("media_nzbget_edit previews, refuses same turn, sends editqueue in a later turn", async () => {
+    const sent: unknown[] = [];
+    const calls = stubFetch((_url, init) => {
+      const req = JSON.parse(String(init.body));
+      if (req.method === "listgroups") return { status: 200, body: { result: [{ NZBID: 11, NZBName: "Show.S01E01", Status: "DOWNLOADING", Health: 800, CriticalHealth: 900 }] } };
+      if (req.method === "editqueue") {
+        sent.push(req.params);
+        return { status: 200, body: { result: true } };
+      }
+      return undefined;
+    });
+    const { call } = load({ nzbget: { url: "http://nzb:6789", password: "nzb-pass-123" } });
+    const preview = await call("media_nzbget_edit", { command: "GroupDelete", ids: [11] }, { sessionKey: "s", runId: "r1" });
+    expect(preview).toContain('- id=11 name="Show.S01E01" status=DOWNLOADING');
+    expect(preview).toContain("NOT SENT");
+    expect(await call("media_nzbget_edit", { command: "GroupDelete", ids: [11], confirm: true }, { sessionKey: "s", runId: "r1" })).toMatch(/refused/);
+    expect(sent).toEqual([]);
+    const done = await call("media_nzbget_edit", { command: "GroupDelete", ids: [11], confirm: true }, { sessionKey: "s", runId: "r2" });
+    expect(done).toContain("DONE");
+    expect(sent).toEqual([["GroupDelete", "", [11]]]);
+    const auth = calls[0].headers.Authorization;
+    expect(auth).toBe(`Basic ${Buffer.from("nzbget:nzb-pass-123").toString("base64")}`);
+    expect(done).not.toContain("nzb-pass-123");
+  });
+
+  it("media_nzbget_query has no config method", async () => {
+    const { call } = load({ nzbget: { password: "x" } });
+    expect(await call("media_nzbget_query", { method: "config" })).toMatch(/method must be one of/);
+  });
+});

@@ -20,6 +20,7 @@ validation, `api.registerTool`, and text-result tool implementations.
 | [`yt-media`](plugins/yt-media) | Stream YouTube media audio (music, videos, podcasts) into Discord voice, with AI-speech ducking and self-mute/deafen tools | `yt-dlp` + `ffmpeg` (libopus); optional cookie-refresh command |
 | [`whisper-wake-gate`](plugins/whisper-wake-gate) | Local wake-word gating: transcribe utterances on your own hardware, only act when the wake name matches — fail closed, tested spec | any OpenAI-compatible STT, e.g. [`speaches`](https://github.com/speaches-ai/speaches) or [`npu-stt`](https://github.com/pjmagee/unraid-apps/tree/main/containers/npu-stt) |
 | [`ark-search`](plugins/ark-search) | `ark_search`: Grok web search focused on ARK: Survival Ascended sources (wiki, CurseForge, Reddit), returning one cited answer. Scoped to the agents that allow it | xAI API key |
+| [`media-ops`](plugins/media-ops) | Sonarr, Radarr, Plex (read-only) and NZBGet as typed tools for a media agent: find, add, confirmed removal, download health. Credentials are SecretRefs; destructive calls need a preview in an earlier turn | Sonarr, Radarr, Plex, NZBGet |
 | [`xai-realtime-voice`](plugins/xai-realtime-voice) | The full wake-gated Grok voice stack for Discord: local wake-gating, mic presence, working-cue audio, speech-ducking integration — with the runtime patches stock 2026.7.x needs, documented honestly | xAI API key; the wake gate above; [patches](plugins/xai-realtime-voice/patches) for the gated flow |
 
 ## Installing
