@@ -1,7 +1,7 @@
 {
   "id": "yt-media",
   "name": "YouTube Media for Discord VC",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Stream the audio of any YouTube media (music, videos, podcasts) into a Discord voice channel via yt-dlp — real audio, not TTS. Ducks for AI speech and auto-resumes.",
   "enabledByDefault": true,
   "activation": {
@@ -19,10 +19,6 @@
         "type": "string",
         "description": "Netscape cookie jar path inside the container (default /root/.openclaw/credentials/youtube-cookies.txt). Optional — without cookies, only freely available media plays."
       },
-      "cookiesCommand": {
-        "type": "string",
-        "description": "Optional shell command that prints a fresh Netscape cookie jar to stdout (e.g. a password-manager reader script). When set, the jar is refreshed at load and when older than 6h. When unset, cookiesPath is used as-is if present."
-      },
       "ytDlpPath": {
         "type": "string",
         "description": "yt-dlp binary (default: yt-dlp on PATH). Its directory is prepended to PATH for child processes."
@@ -34,11 +30,57 @@
       "cacheDir": {
         "type": "string",
         "description": "Download cache directory (default /root/.openclaw/media/yt-media-cache)"
+      },
+      "cookies": {
+        "$ref": "#/$defs/secretInput",
+        "description": "YouTube cookie jar (Netscape format) as a SecretRef, e.g. a 1Password attached file. The plugin writes it to cookiesPath (0600) for yt-dlp when the file is missing, older than 6 h or different. Unset: cookieless, or a static file at cookiesPath."
+      }
+    },
+    "$defs": {
+      "secretRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "env",
+              "file",
+              "exec",
+              "store"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "provider",
+          "id"
+        ]
+      },
+      "secretInput": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "$ref": "#/$defs/secretRef"
+          }
+        ]
       }
     }
   },
   "uiHints": {
-    "cookiesCommand": { "label": "Cookie refresh command", "sensitive": false }
+    "cookiesCommand": {
+      "label": "Cookie refresh command",
+      "sensitive": false
+    }
   },
   "contracts": {
     "tools": [
@@ -52,5 +94,16 @@
       "voice_mute",
       "voice_deafen"
     ]
+  },
+  "configContracts": {
+    "secretInputs": {
+      "paths": [
+        {
+          "path": "cookies",
+          "expected": "string",
+          "ownerKind": "capability"
+        }
+      ]
+    }
   }
 }

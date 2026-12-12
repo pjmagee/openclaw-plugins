@@ -1,7 +1,8 @@
 #!/bin/sh
 # Resolve or download YouTube media audio with yt-dlp (+ optional cookies).
-# The plugin passes YT_DLP_PATH / YOUTUBE_COOKIES_PATH / YT_MEDIA_CACHE /
-# COOKIES_COMMAND via env and prepends the tool directories to PATH.
+# The plugin passes YT_DLP_PATH / YOUTUBE_COOKIES_PATH / YT_MEDIA_CACHE via env and
+# prepends the tool directories to PATH. The cookie jar at YOUTUBE_COOKIES_PATH is
+# written by the plugin (from its `cookies` SecretRef); this script only reads it.
 set -eu
 
 YT_DLP="${YT_DLP_PATH:-yt-dlp}"
@@ -13,7 +14,6 @@ QUERY="${2:-}"
 usage() {
   cat >&2 <<'EOF'
 Usage:
-  yt-media.sh materialize-cookies
   yt-media.sh resolve "<query or url>"
   yt-media.sh download "<query or url>"
   yt-media.sh stream-url "<query or url>"
@@ -22,23 +22,6 @@ EOF
 }
 
 [ -n "$MODE" ] || usage
-
-materialize() {
-  if [ -z "${COOKIES_COMMAND:-}" ]; then
-    echo "no COOKIES_COMMAND configured — nothing to materialize" >&2
-    exit 1
-  fi
-  # via sh so a lost exec bit (tarball extract) cannot break cookie refresh
-  sh "$(dirname "$0")/materialize-youtube-cookies.sh"
-}
-
-# Refresh only when a command is configured and the jar is missing/empty.
-# Cookieless deployments simply run yt-dlp without --cookies.
-ensure_cookies() {
-  if [ -n "${COOKIES_COMMAND:-}" ] && [ ! -s "$COOKIES" ]; then
-    materialize
-  fi
-}
 
 # Prefer search for bare text; pass URLs through.
 normalize_input() {
@@ -54,7 +37,6 @@ normalize_input() {
 }
 
 ytdlp_base() {
-  ensure_cookies
   set -- --js-runtimes node --no-playlist --no-warnings "$@"
   if [ -s "$COOKIES" ]; then
     set -- --cookies "$COOKIES" "$@"
@@ -63,9 +45,6 @@ ytdlp_base() {
 }
 
 case "$MODE" in
-  materialize-cookies)
-    materialize
-    ;;
   resolve)
     [ -n "$QUERY" ] || usage
     target=$(normalize_input "$QUERY")

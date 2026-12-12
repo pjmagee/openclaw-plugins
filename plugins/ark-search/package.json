@@ -1,6 +1,6 @@
 {
   "name": "openclaw-ark-search",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "OpenClaw plugin: ark_search, a Grok (xAI) web search focused on ARK: Survival Ascended sources, returning one cited answer",
   "license": "MIT",
@@ -12,6 +12,7 @@
   },
   "files": [
     "index.ts",
+    "secrets.ts",
     "dist/",
     "openclaw.plugin.json",
     "README.md"

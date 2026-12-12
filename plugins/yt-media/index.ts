@@ -3,7 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MediaPlayer } from "./media-player.js";
-import { downloadTrack, materializeCookies, type YtMediaConfig } from "./ytdlp.js";
+import { downloadTrack, type YtMediaConfig } from "./ytdlp.js";
+import { jarIsStale, writeJar } from "./cookies.ts";
+import { resolveSecret } from "./secrets.ts";
+
+const PLUGIN_ID = "yt-media";
+const COOKIES_MAX_AGE_MS = 6 * 60 * 60 * 1000;
 import {
   isSelfDeafened,
   isSelfMuted,
@@ -18,7 +23,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 type PluginCfg = {
   accountId?: string;
   cookiesPath?: string;
-  cookiesCommand?: string;
+  /** SecretRef (or plain string) holding the Netscape cookie jar. */
+  cookies?: unknown;
   ytDlpPath?: string;
   ffmpegPath?: string;
   cacheDir?: string;
@@ -27,12 +33,13 @@ type PluginCfg = {
 function resolveCfg(api: OpenClawPluginApi): YtMediaConfig & {
   accountId: string;
   ffmpegPath: string;
+  hasCookiesSecret: boolean;
 } {
   const raw = (api.pluginConfig ?? {}) as PluginCfg;
   const accountId = raw.accountId ?? "default";
   const cookiesPath =
     raw.cookiesPath ?? "/root/.openclaw/credentials/youtube-cookies.txt";
-  const cookiesCommand = raw.cookiesCommand?.trim() || undefined;
+  const hasCookiesSecret = raw.cookies !== undefined && raw.cookies !== null && raw.cookies !== "";
   const ytDlpPath = raw.ytDlpPath ?? "yt-dlp";
   const ffmpegPath = raw.ffmpegPath ?? "ffmpeg";
   const cacheDir = raw.cacheDir ?? "/root/.openclaw/media/yt-media-cache";
@@ -43,7 +50,7 @@ function resolveCfg(api: OpenClawPluginApi): YtMediaConfig & {
   return {
     accountId,
     cookiesPath,
-    cookiesCommand,
+    hasCookiesSecret,
     ytDlpPath,
     ffmpegPath,
     cacheDir,
@@ -57,8 +64,8 @@ function textResult(text: string) {
   };
 }
 
-function cookiesMode(cfg: { cookiesCommand?: string; cookiesPath: string }): string {
-  if (cfg.cookiesCommand) return "command-refreshed";
+function cookiesMode(cfg: { hasCookiesSecret: boolean; cookiesPath: string }): string {
+  if (cfg.hasCookiesSecret) return "secret-refreshed";
   try {
     return fs.statSync(cfg.cookiesPath).size > 0 ? "static file" : "none";
   } catch {
@@ -130,9 +137,22 @@ export default function register(api: OpenClawPluginApi) {
     ffmpegPath: cfg.ffmpegPath,
   });
 
-  void materializeCookies(cfg).catch((err) => {
+  /**
+   * Write the jar from the `cookies` SecretRef when it is missing or stale (or
+   * always, with force). No-op without a configured secret: cookieless, or a
+   * static file at cookiesPath.
+   */
+  const refreshCookies = async (force = false): Promise<void> => {
+    if (!cfg.hasCookiesSecret) return;
+    if (!force && !jarIsStale(cfg.cookiesPath, COOKIES_MAX_AGE_MS)) return;
+    const secret = await resolveSecret(api, PLUGIN_ID, "cookies");
+    if (!secret.ok) throw new Error(secret.error);
+    writeJar(cfg.cookiesPath, secret.value);
+  };
+
+  void refreshCookies(true).catch((err) => {
     api.logger?.warn?.(
-      `[yt-media] cookie materialize at load failed: ${err instanceof Error ? err.message : String(err)}`,
+      `[yt-media] cookie refresh at load failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   });
 
@@ -163,18 +183,9 @@ export default function register(api: OpenClawPluginApi) {
         const query = (params.query ?? "").trim();
         if (!query) return textResult("error: query is required");
         try {
-          if (cfg.cookiesCommand) {
-            // Refresh the jar when missing or older than 6h; a static file
-            // (no command) is used as-is and a cookieless setup skips this.
-            try {
-              const st = fs.statSync(cfg.cookiesPath);
-              if (Date.now() - st.mtimeMs > 6 * 60 * 60 * 1000) {
-                await materializeCookies(cfg);
-              }
-            } catch {
-              await materializeCookies(cfg);
-            }
-          }
+          // Refresh the jar from the secret when missing or older than 6h; a
+          // static file (no secret) is used as-is and a cookieless setup skips this.
+          await refreshCookies();
 
           const before = player.getState();
           const playNow =

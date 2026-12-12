@@ -1,5 +1,7 @@
-import { execFile } from "node:child_process";
 import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
+import { resolveSecret } from "./secrets.ts";
+
+const PLUGIN_ID = "ark-search";
 
 /**
  * ark_search — Grok (xAI Responses API, server-side web_search) focused on
@@ -14,7 +16,8 @@ import type { OpenClawPluginApi } from "openclaw/plugin-sdk/plugin-entry";
 type PluginCfg = {
   model?: string;
   endpoint?: string;
-  apiKeyCommand?: string;
+  /** xAI API key: a SecretRef (resolved by the gateway) or a plain string. */
+  apiKey?: unknown;
   timeoutSeconds?: number;
   domains?: string[];
 };
@@ -35,7 +38,6 @@ const INSTRUCTIONS = [
   "Be concise and factual. Use bullet points. Say plainly when sources disagree or you could not find something.",
 ].join("\n");
 
-const KEY_TTL_MS = 30 * 60 * 1000;
 
 function textResult(text: string) {
   return { content: [{ type: "text" as const, text }] };
@@ -47,29 +49,24 @@ function resolveCfg(api: OpenClawPluginApi) {
   return {
     model: raw.model?.trim() || "grok-4.3",
     endpoint: raw.endpoint?.trim() || "https://api.x.ai/v1/responses",
-    apiKeyCommand: raw.apiKeyCommand?.trim() || "",
     timeoutMs: (typeof raw.timeoutSeconds === "number" && raw.timeoutSeconds > 0 ? raw.timeoutSeconds : 120) * 1000,
     domains,
   };
 }
 
-let cachedKey: { value: string; at: number } | null = null;
-
-function runCommand(command: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile("sh", ["-c", command], { timeout: 20_000, maxBuffer: 64 * 1024 }, (err, stdout) => {
-      if (err) reject(new Error(`apiKeyCommand failed (${err.message.split("\n")[0]})`));
-      else resolve(stdout.trim());
-    });
-  });
-}
-
-async function apiKey(command: string): Promise<string> {
-  if (cachedKey && Date.now() - cachedKey.at < KEY_TTL_MS) return cachedKey.value;
-  const value = command ? await runCommand(command) : (process.env.XAI_API_KEY ?? "").trim();
-  if (!value) throw new Error("no xAI API key (set plugins.entries.ark-search.config.apiKeyCommand or XAI_API_KEY)");
-  cachedKey = { value, at: Date.now() };
-  return value;
+/**
+ * The key comes from plugins.entries.ark-search.config.apiKey (a SecretRef the
+ * gateway resolves, declared in configContracts.secretInputs), else XAI_API_KEY.
+ * No shell command runs for it. Not cached: the gateway already holds the resolved
+ * value, and a rotated key applies after `openclaw secrets reload`.
+ */
+async function apiKey(api: OpenClawPluginApi): Promise<string> {
+  const secret = await resolveSecret(api, PLUGIN_ID, "apiKey");
+  if (secret.ok) return secret.value;
+  if (!secret.unset) throw new Error(secret.error);
+  const env = (process.env.XAI_API_KEY ?? "").trim();
+  if (!env) throw new Error("no xAI API key (set plugins.entries.ark-search.config.apiKey to a SecretRef, or XAI_API_KEY)");
+  return env;
 }
 
 type ResponsesOutput = {
@@ -131,7 +128,7 @@ export default function register(api: OpenClawPluginApi) {
       if (!question) return textResult("error: question is required");
       let key: string;
       try {
-        key = await apiKey(cfg.apiKeyCommand);
+        key = await apiKey(api);
       } catch (e) {
         return textResult(`error: ${e instanceof Error ? e.message : String(e)}`);
       }
@@ -160,7 +157,6 @@ export default function register(api: OpenClawPluginApi) {
         const msg = e instanceof Error ? e.message : String(e);
         return textResult(`error: xAI search failed after ${Math.round((Date.now() - started) / 1000)}s (${msg}). Fall back to web_search.`);
       }
-      if (res.status === 401 || res.status === 403) cachedKey = null;
       if (!res.ok) {
         const body = (await res.text().catch(() => "")).slice(0, 300);
         return textResult(`error: xAI answered HTTP ${res.status}: ${body}. Fall back to web_search.`);

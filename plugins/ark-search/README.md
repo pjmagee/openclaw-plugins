@@ -32,7 +32,7 @@ question rather than several small ones.
 | Key | Default | |
 |---|---|---|
 | `model` | `grok-4.3` | xAI model that runs the search |
-| `apiKeyCommand` | none | shell command that prints the xAI API key; falls back to `XAI_API_KEY` |
+| `apiKey` | none | xAI API key: a [SecretRef](https://docs.openclaw.ai/gateway/secrets) (recommended) or a plain string; falls back to `XAI_API_KEY`. 0.2.0 removed `apiKeyCommand` |
 | `endpoint` | `https://api.x.ai/v1/responses` | |
 | `timeoutSeconds` | `120` | |
 | `domains` | the five above | domains for `focus: "ark"`; xAI allows at most 5 |
@@ -44,7 +44,7 @@ question rather than several small ones.
     entries: {
       "ark-search": {
         enabled: true,
-        config: { model: "grok-4.3", apiKeyCommand: "/path/to/read-xai-api-key.sh" },
+        config: { model: "grok-4.3", apiKey: { source: "exec", provider: "onepassword", id: "<vault>/<item>/credential" } },
       },
     },
   },

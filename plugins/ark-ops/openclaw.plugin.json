@@ -1,7 +1,7 @@
 {
   "id": "ark-ops",
   "name": "ARK Server Ops",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "One asa tool for an ARK: Survival Ascended dedicated server: status, players, logs, validated config and mod changes, backups, events, map switches, RCON and guarded restarts. Runs the bundled asa.mjs with an argument list (no shell); only the configured agent gets the tool.",
   "enabledByDefault": false,
   "activation": {
@@ -30,10 +30,83 @@
       "nodePath": {
         "type": "string",
         "description": "Node binary used to run asa.mjs (default: the gateway's own node)"
+      },
+      "curseforgeApiKey": {
+        "$ref": "#/$defs/secretInput",
+        "description": "CurseForge API key for mod lookups and mod-update checks: a SecretRef (recommended) or a plain string. Passed to asa.mjs as CURSEFORGE_API_KEY. Unset: mods are 'unverified until restart'."
+      },
+      "watchdog": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "description": "Run `asa.mjs watchdog` from the gateway on a schedule (default true)"
+          },
+          "everyMinutes": {
+            "type": "number",
+            "minimum": 1,
+            "maximum": 60,
+            "description": "Interval between runs, measured from the end of the previous run (default 5)"
+          }
+        },
+        "description": "The health watchdog: OOM crash loop -> raise the memory cap, updates while nobody is on, wakes the agent for anything else. No model call while healthy."
+      }
+    },
+    "$defs": {
+      "secretRef": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "env",
+              "file",
+              "exec",
+              "store"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source",
+          "provider",
+          "id"
+        ]
+      },
+      "secretInput": {
+        "anyOf": [
+          {
+            "type": "string",
+            "minLength": 1
+          },
+          {
+            "$ref": "#/$defs/secretRef"
+          }
+        ]
       }
     }
   },
   "contracts": {
-    "tools": ["asa"]
+    "tools": [
+      "asa"
+    ]
+  },
+  "configContracts": {
+    "secretInputs": {
+      "paths": [
+        {
+          "path": "curseforgeApiKey",
+          "expected": "string",
+          "ownerKind": "capability"
+        }
+      ]
+    }
   }
 }

@@ -3,7 +3,7 @@
 //
 // Shipped inside the ark-ops OpenClaw plugin. The agent never runs it directly: the
 // plugin's `asa` tool runs `node asa.mjs <args>` with an argument list (no shell), and
-// the Tower User Script ark-ascended-watchdog runs `asa.mjs watchdog` every 5 minutes.
+// the plugin's watchdog service runs `asa.mjs watchdog` every 5 minutes.
 // Because it lives in the plugin's install directory, not the agent workspace, the agent
 // cannot edit it, and its state (lock, restart window, history, audit) lives outside the
 // workspace too.
@@ -58,7 +58,7 @@ const C = {
   // inside these bounds with `docker update`, and every start re-applies the choice, so
   // it survives restarts and a compose recreate. Above the ceiling is Patrick's call.
   memMinGiB: 20, memMaxGiB: 28, memStepGiB: 2,
-  // Watchdog (asa watchdog, every 5 min from the Tower User Script).
+  // Watchdog (asa watchdog, every 5 min from the ark-ops plugin service).
   discordChannel: '1561766140852699268',      // BLOCKBUSTER #general, where players talk to the bot
   get agentSession() { return `agent:ark-ascended:discord:channel:${this.discordChannel}`; },
   bootStuckMin: 25,            // running this long without READY (and no crash) is an incident
@@ -971,19 +971,14 @@ async function modsMutation(flags, label, mutate) {
   });
 }
 
-// CurseForge API (optional). The key is read from 1Password per call by the reader
-// script and never printed. Without it, add/remove still work but a mod is only
-// proven by `mods verify` after the restart.
-const CF_READER = '/root/.openclaw/credentials/onepassword/read-curseforge-api-key.sh';
-let _cfKey;
+// CurseForge API (optional). The key arrives as CURSEFORGE_API_KEY from the ark-ops
+// plugin, which resolves plugins.entries.ark-ops.config.curseforgeApiKey (a SecretRef)
+// through the gateway. Nothing here reads a secret store or runs a reader script, and
+// the key is never printed. Without it, add/remove still work but a mod is only proven
+// by `mods verify` after the restart.
 function cfKey() {
-  if (_cfKey !== undefined) return _cfKey;
-  _cfKey = null;
-  if (fs.existsSync(CF_READER)) {
-    const r = spawnSync('sh', [CF_READER], { encoding: 'utf8', timeout: 20000 });
-    if (r.status === 0 && r.stdout.trim()) _cfKey = r.stdout.trim();
-  }
-  return _cfKey;
+  const k = (process.env.CURSEFORGE_API_KEY || "").trim();
+  return k || null;
 }
 async function cf(pathAndQuery) {
   const key = cfKey();
@@ -1651,7 +1646,7 @@ async function cmdRcon(pos, flags) {
 }
 
 // ── watchdog ──────────────────────────────────────────────────────────────────
-// Run every 5 min by the Tower User Script ark-ascended-watchdog. No model call when
+// Run every 5 min by the ark-ops plugin's watchdog service. No model call when
 // the server is healthy. It fixes what is mechanical and safe (memory on an OOM crash
 // loop, game and mod updates while nobody is on) and wakes the agent in its Discord
 // channel for anything that needs judgement or a report. Each incident wakes it once.
@@ -1816,7 +1811,7 @@ CHANGE (all take --by "<discord name>" --reason "<why>"; config/restart take --w
   limits memory <GiB>                                    memory cap ${C.memMinGiB}–${C.memMaxGiB} GiB, live, kept across restarts
   rcon <any admin console command>                       safe ones run; anything that changes the game for players
                                                          needs --yes after the requester agrees; DoExit/DestroyAll/cheat grants are refused
-  watchdog [--dry-run]                                   (run by Tower every 5 min) health, OOM, updates; wakes you when needed
+  watchdog [--dry-run]                                   (run by the plugin every 5 min) health, OOM, updates; wakes you when needed
 
 VALIDATION (config set/add and mods add refuse mistakes before anything changes)
   settings: key must exist in that file+section on ark.wiki.gg, be used by ASA, and match its type;

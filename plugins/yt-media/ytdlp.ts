@@ -13,13 +13,8 @@ export type TrackMeta = {
 
 export type YtMediaConfig = {
   scriptPath: string;
+  /** Netscape cookie jar yt-dlp reads; written by the plugin from the `cookies` secret. */
   cookiesPath: string;
-  /**
-   * Optional shell command that prints a Netscape cookie jar to stdout
-   * (e.g. a password-manager reader script). When unset, the plugin runs
-   * cookieless or with whatever static file sits at cookiesPath.
-   */
-  cookiesCommand?: string;
   cacheDir: string;
   ytDlpPath: string;
   ffmpegPath?: string;
@@ -46,7 +41,6 @@ function buildEnv(cfg: YtMediaConfig): NodeJS.ProcessEnv {
     YOUTUBE_COOKIES_PATH: cfg.cookiesPath,
     YT_DLP_PATH: cfg.ytDlpPath,
     YT_MEDIA_CACHE: cfg.cacheDir,
-    ...(cfg.cookiesCommand ? { COOKIES_COMMAND: cfg.cookiesCommand } : {}),
   };
 }
 
@@ -107,18 +101,6 @@ function parseMetaLine(line: string): TrackMeta | null {
     durationSec: Number.isFinite(duration) ? duration : null,
     webpageUrl: parts[3],
   };
-}
-
-/**
- * Refresh the cookie jar via cookiesCommand. No-op when no command is
- * configured — cookieless / static-file deployments never shell out.
- */
-export async function materializeCookies(cfg: YtMediaConfig): Promise<void> {
-  if (!cfg.cookiesCommand) return;
-  const r = await run("sh", [cfg.scriptPath, "materialize-cookies"], buildEnv(cfg), 30_000);
-  if (r.code !== 0) {
-    throw new Error(`materialize cookies failed: ${r.stderr || r.stdout || `exit ${r.code}`}`);
-  }
 }
 
 export async function resolveTrack(cfg: YtMediaConfig, query: string): Promise<TrackMeta> {

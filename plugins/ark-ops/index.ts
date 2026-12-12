@@ -8,6 +8,9 @@ import type {
   OpenClawToolDefinition,
 } from "openclaw/plugin-sdk/plugin-entry";
 import { checkArgs, COMMANDS, tail } from "./args.ts";
+import { resolveSecret } from "./secrets.ts";
+
+const PLUGIN_ID = "ark-ops";
 
 /**
  * ark-ops — the ARK: Survival Ascended agent's server helper as a tool.
@@ -21,12 +24,26 @@ import { checkArgs, COMMANDS, tail } from "./args.ts";
  * waits `foregroundSeconds`; if the command is still running it says so, and when
  * it finishes the plugin wakes the same session with the output through
  * api.runtime.system.enqueueSessionEvent — the same pattern as a backgrounded exec.
+ *
+ * Secrets: the CurseForge key is `curseforgeApiKey`, a SecretRef the gateway
+ * resolves (configContracts.secretInputs); the plugin hands it to asa.mjs as
+ * CURSEFORGE_API_KEY. asa.mjs never reads a secret store itself.
+ *
+ * Watchdog: a gateway service runs `asa.mjs watchdog` every `watchdog.everyMinutes`
+ * (default 5), measured from the end of the previous run so runs never overlap.
+ * This replaced the Tower User Script that ran it through `docker exec`.
  */
 
 export const TOOL_NAMES = ["asa"] as const;
 
-type PluginCfg = { agentId?: string; foregroundSeconds?: number; maxRunMinutes?: number; nodePath?: string };
-type Cfg = { agentId: string; foregroundMs: number; maxRunMs: number; node: string };
+type PluginCfg = {
+  agentId?: string;
+  foregroundSeconds?: number;
+  maxRunMinutes?: number;
+  nodePath?: string;
+  watchdog?: { enabled?: boolean; everyMinutes?: number };
+};
+type Cfg = { agentId: string; foregroundMs: number; maxRunMs: number; node: string; watchdogEnabled: boolean; watchdogEveryMs: number };
 
 export function resolveCfg(raw: unknown): Cfg {
   const r = (raw ?? {}) as PluginCfg;
@@ -37,6 +54,8 @@ export function resolveCfg(raw: unknown): Cfg {
     foregroundMs: num(r.foregroundSeconds, 45, 5, 600) * 1000,
     maxRunMs: num(r.maxRunMinutes, 40, 1, 120) * 60_000,
     node: r.nodePath?.trim() || process.execPath,
+    watchdogEnabled: r.watchdog?.enabled !== false,
+    watchdogEveryMs: num(r.watchdog?.everyMinutes, 5, 1, 60) * 60_000,
   };
 }
 
@@ -52,12 +71,25 @@ const WAKE_CHARS = 12_000;
 
 type Job = { done: Promise<{ code: number | null; output: string; error?: string }>; isDone: () => boolean };
 
-function startJob(node: string, script: string, args: string[], maxRunMs: number): Job {
+function startJob(
+  node: string,
+  script: string,
+  args: string[],
+  maxRunMs: number,
+  env: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Job {
   let output = "";
   let finished = false;
   const done = new Promise<{ code: number | null; output: string; error?: string }>((resolve) => {
     let error: string | undefined;
-    const child = spawn(node, [script, ...args], { cwd: dirname(script), stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(node, [script, ...args], { cwd: dirname(script), env, stdio: ["ignore", "pipe", "pipe"] });
+    const onAbort = () => {
+      error = "stopped: the gateway is shutting the plugin down";
+      child.kill("SIGTERM");
+    };
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
     const take = (b: Buffer) => {
       output += b.toString("utf8");
       if (output.length > MAX_KEEP) output = output.slice(-MAX_KEEP);
@@ -75,6 +107,7 @@ function startJob(node: string, script: string, args: string[], maxRunMs: number
     });
     child.on("close", (code) => {
       clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
       finished = true;
       resolve({ code, output, ...(error ? { error } : {}) });
     });
@@ -105,6 +138,7 @@ export function buildTool(
   ctx: OpenClawPluginToolContext,
   system: SystemRuntime | undefined,
   log: (msg: string) => void,
+  childEnv: () => Promise<NodeJS.ProcessEnv> = async () => process.env,
 ): OpenClawToolDefinition {
   return {
     name: "asa",
@@ -150,7 +184,7 @@ export function buildTool(
         }
       }
 
-      const job = startJob(cfg.node, script, args, cfg.maxRunMs);
+      const job = startJob(cfg.node, script, args, cfg.maxRunMs, await childEnv());
       // Without a way to wake the session, wait for the end like a plain call would.
       const waitMs = target ? cfg.foregroundMs : cfg.maxRunMs + 15_000;
       const early = await Promise.race([
@@ -192,12 +226,41 @@ export default function register(api: OpenClawPluginApi) {
   const system = (api.runtime as { system?: SystemRuntime } | undefined)?.system;
   const log = (m: string) => api.logger?.warn?.(m);
 
+  /** asa.mjs env: the gateway's env plus the resolved CurseForge key, if configured. */
+  const childEnv = async (): Promise<NodeJS.ProcessEnv> => {
+    const key = await resolveSecret(api, PLUGIN_ID, "curseforgeApiKey");
+    if (!key.ok && !key.unset) log(`[ark-ops] ${key.error}`);
+    return key.ok ? { ...process.env, CURSEFORGE_API_KEY: key.value } : { ...process.env };
+  };
+
   api.registerTool(
     (ctx: OpenClawPluginToolContext) => {
       // The agent id comes from the gateway (session key → agent), not the model.
       if (!ctx?.agentId || ctx.agentId !== cfg.agentId) return null;
-      return buildTool(cfg, script, ctx, system, log);
+      return buildTool(cfg, script, ctx, system, log, childEnv);
     },
     { names: [...TOOL_NAMES] },
   );
+
+  if (cfg.watchdogEnabled && api.registerService) {
+    api.registerService({
+      id: "ark-ops-watchdog",
+      apiVersion: 2,
+      start({ scheduler }) {
+        scheduler.schedule({
+          id: "watchdog",
+          delayMs: 60_000,
+          everyMs: cfg.watchdogEveryMs,
+          // Returned so the host joins it on shutdown; asa.mjs keeps its own
+          // lock and log (state/watchdog.log), so only failures are logged here.
+          run: async () => {
+            const r = await startJob(cfg.node, script, ["watchdog"], cfg.maxRunMs, await childEnv(), scheduler.signal).done;
+            if (r.code !== 0) log(`[ark-ops] watchdog exit ${r.code ?? "?"}${r.error ? ` (${r.error})` : ""}: ${tail(r.output.trim(), 500)}`);
+          },
+        });
+      },
+    });
+  } else if (cfg.watchdogEnabled) {
+    log("[ark-ops] this gateway has no plugin services; the watchdog is not running");
+  }
 }

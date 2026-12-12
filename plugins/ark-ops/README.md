@@ -23,8 +23,9 @@ agent ──asa(args: ["config","set",…])──▶ plugin ──node asa.mjs c
   old `workspace-ark-ascended/state` there.
 - Only `agentId` (default `ark-ascended`) gets the tool. The gateway supplies the
   agent id from the session key; the model cannot choose it.
-- `watchdog` and `catalog build` are refused. The watchdog is run by the host every
-  5 minutes (`docker exec OpenClaw node /root/.openclaw/extensions/ark-ops/asa.mjs watchdog`).
+- `watchdog` and `catalog build` are refused as tool calls. The watchdog runs as a
+  gateway service (`api.registerService`) every `watchdog.everyMinutes` (default 5),
+  counted from the end of the previous run, so runs never overlap. No host cron.
 - The guards are in `asa.mjs`, not in prose: one change at a time, at most 3
   restarts per 30 minutes, passwords redacted, protected ini keys refused,
   destructive actions need `--yes`.
@@ -51,6 +52,9 @@ plugins: {
         agentId: "ark-ascended",   // the only agent that gets `asa`
         foregroundSeconds: 45,
         maxRunMinutes: 40,
+        // SecretRef, resolved by the gateway; passed to asa.mjs as CURSEFORGE_API_KEY
+        curseforgeApiKey: { source: "exec", provider: "onepassword", id: "<vault>/<item>/credential" },
+        watchdog: { enabled: true, everyMinutes: 5 },
       },
     },
   },
@@ -62,8 +66,8 @@ agents: { entries: { "ark-ascended": { tools: {
 } } } },
 ```
 
-`asa.mjs` reads the CurseForge API key through
-`/root/.openclaw/credentials/onepassword/read-curseforge-api-key.sh` and expects
+`asa.mjs` never reads a secret store: the CurseForge key reaches it only as
+`CURSEFORGE_API_KEY` from the plugin (0.2.0 removed the reader script). It expects
 the Docker CLI on `PATH`. Server-specific values (container, ports, host paths,
 Discord channel) are constants at the top of `asa.mjs`.
 

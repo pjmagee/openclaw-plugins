@@ -58,9 +58,9 @@ openclaw plugins install ./openclaw-yt-media-0.1.0.tgz
           // Cookies are optional — pick ONE of:
           // 1. nothing            → cookieless (free content only)
           // 2. cookiesPath only   → static jar you maintain yourself
-          // 3. cookiesCommand     → auto-refreshed jar (recommended):
+          // 3. cookies SecretRef  → refreshed from your secret store (recommended):
           cookiesPath: "/root/.openclaw/credentials/youtube-cookies.txt",
-          cookiesCommand: "/root/.openclaw/credentials/read-youtube-cookies.sh",
+          cookies: { source: "exec", provider: "onepassword", id: "<vault>/<item>/<cookie file>" },
         },
       },
     },
@@ -68,12 +68,15 @@ openclaw plugins install ./openclaw-yt-media-0.1.0.tgz
 }
 ```
 
-`cookiesCommand` is any shell command that prints a **Netscape cookie jar** to
-stdout — a password-manager reader script, `op read`, `cat` of a synced file,
-whatever fits your secret handling. The plugin runs it at load and whenever
-the jar is older than 6 hours, validates the output looks like a cookie jar,
-and replaces the file atomically so a failed refresh never clobbers a working
-one. **The cookies themselves never appear in config or logs.**
+`cookies` is a [SecretRef](https://docs.openclaw.ai/gateway/secrets) (or a plain string)
+holding a **Netscape cookie jar**, for example a 1Password attached file resolved by
+an exec secret provider. The gateway resolves it like any other credential. The
+plugin writes it to `cookiesPath` (0600) at load and whenever the jar is missing or
+older than 6 hours, checks that it looks like a cookie jar, and replaces the file
+atomically so a bad value never clobbers a working one. No shell command runs for
+it. **The cookies themselves never appear in config or logs.**
+
+0.2.0 removed `cookiesCommand`: move the command's secret into a SecretRef.
 
 Restart the Gateway, then allow the `media_*` / `voice_*` tools for the agents
 that should have them.

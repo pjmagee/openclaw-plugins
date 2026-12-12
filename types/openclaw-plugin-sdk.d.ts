@@ -85,6 +85,31 @@ declare module "openclaw/plugin-sdk/plugin-entry" {
     registerRealtimeVoiceProvider(provider: unknown): boolean | void;
     /** Gateway event hooks (subagent_ended, session lifecycle, …). */
     on(event: string, handler: (event: any, ctx: any) => void): void;
+    /**
+     * Long-lived gateway service (2026.12.10, docs/plugins/sdk-runtime/gateway-and-nodes.md).
+     * With apiVersion 2 the host passes a scheduler; `everyMs` runs the next call
+     * after the previous one settles, so runs never overlap.
+     */
+    registerService?(service: OpenClawPluginServiceV2): void;
+  };
+
+  export type PluginServiceSchedulerV1 = {
+    signal: AbortSignal;
+    schedule(job: {
+      id: string;
+      delayMs?: number;
+      atMs?: number;
+      everyMs?: number;
+      mode?: "earliest";
+      run: () => unknown | Promise<unknown>;
+    }): { cancel(): void; stop(): Promise<void> };
+  };
+
+  export type OpenClawPluginServiceV2 = {
+    id: string;
+    apiVersion: 2;
+    start(ctx: { scheduler: PluginServiceSchedulerV1 }): void | Promise<void>;
+    stop?(): void | Promise<void>;
   };
 }
 
