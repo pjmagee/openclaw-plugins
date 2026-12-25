@@ -17,11 +17,14 @@ const SONARR_KEY = "sonarr-key-0123456789";
 
 type Factory = (ctx: Record<string, unknown>) => OpenClawToolDefinition;
 
-function load(config: unknown, live?: unknown) {
+function load(config: unknown, live?: unknown, system?: unknown) {
   const tools = new Map<string, OpenClawToolDefinition | Factory>();
   const api: OpenClawPluginApi = {
     pluginConfig: config,
-    runtime: live === undefined ? undefined : { config: { current: () => live } },
+    runtime:
+      live === undefined && system === undefined
+        ? undefined
+        : { config: live === undefined ? undefined : { current: () => live }, system },
     registerTool(tool, opts) {
       if (typeof tool === "function") tools.set(opts!.names![0], tool as unknown as Factory);
       else tools.set(tool.name, tool);
@@ -608,12 +611,77 @@ describe("media_arr_search and update", () => {
         posts.push(JSON.parse(String(init.body)));
         return new Response(JSON.stringify({ id: 9, status: "queued", name: "SeriesSearch" }), { status: 201 });
       }
+      if (url.pathname === "/api/v3/command/9" && method === "GET") {
+        return new Response(JSON.stringify({ id: 9, status: "completed", name: "SeriesSearch" }), { status: 200 });
+      }
+      if (url.pathname === "/api/v3/wanted/missing") {
+        return new Response(JSON.stringify({ records: [], totalRecords: 0 }), { status: 200 });
+      }
+      if (url.pathname === "/api/v3/queue") {
+        return new Response(JSON.stringify({ records: [], totalRecords: 0 }), { status: 200 });
+      }
       return new Response("{}", { status: 404 });
     });
     const { call } = load(cfg);
     const out = await call("media_arr_search", { app: "sonarr", id: 122 });
     expect(out).toContain("SEARCH sonarr id=122");
+    expect(out).toContain("SEARCH DONE sonarr commandId=9 status=completed");
+    expect(out).toContain("WANTED 0 of 0 sonarr");
     expect(posts).toEqual([{ name: "SeriesSearch", seriesId: 122 }]);
+  });
+
+  it("returns STILL RUNNING and wakes the session when the search outlives the turn", async () => {
+    let commandStatus = "started";
+    const wakes: string[] = [];
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      const method = init.method ?? "GET";
+      if (url.pathname === "/api/v3/series/122" && method === "GET") {
+        return new Response(JSON.stringify({ id: 122, title: "Harry Potter" }), { status: 200 });
+      }
+      if (url.pathname === "/api/v3/command" && method === "POST") {
+        return new Response(JSON.stringify({ id: 9, status: "queued", name: "SeriesSearch" }), { status: 201 });
+      }
+      if (url.pathname === "/api/v3/command/9" && method === "GET") {
+        return new Response(JSON.stringify({ id: 9, status: commandStatus, name: "SeriesSearch" }), { status: 200 });
+      }
+      if (url.pathname === "/api/v3/wanted/missing") {
+        return new Response(
+          JSON.stringify({
+            records: [{ id: 7, seriesId: 122, seasonNumber: 1, episodeNumber: 1, title: "Pilot", series: { title: "Harry Potter" } }],
+            totalRecords: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === "/api/v3/queue") {
+        return new Response(JSON.stringify({ records: [], totalRecords: 0 }), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    const { call } = load(
+      { ...cfg, searchFollowup: { foregroundSeconds: 0, pollSeconds: 0, maxMinutes: 1 } },
+      undefined,
+      {
+        captureSessionEventTarget: async () => ({ session: "media" }),
+        enqueueSessionEvent: (text: string) => {
+          wakes.push(text);
+          return { accepted: Promise.resolve({ ok: true }) };
+        },
+      },
+    );
+    const out = await call(
+      "media_arr_search",
+      { app: "sonarr", id: 122 },
+      { sessionKey: "agent:media:discord:channel:1", agentId: "media" },
+    );
+    expect(out).toContain("STILL RUNNING");
+    commandStatus = "completed";
+    await vi.waitFor(() => expect(wakes).toHaveLength(1));
+    expect(wakes[0]).toContain("[media search finished");
+    expect(wakes[0]).toContain("SEARCH DONE sonarr commandId=9 status=completed");
+    expect(wakes[0]).toContain("Harry Potter");
+    expect(wakes[0]).toContain("Never answer NO_REPLY");
   });
 
   it("changes a quality profile by name", async () => {

@@ -49,6 +49,21 @@ export type SearchOptions = {
   season?: number;
 };
 
+export type SearchStart = {
+  started: string;
+  commandId: number | null;
+  title: string;
+  status: string;
+};
+
+export type SearchFollowup = {
+  foregroundMs: number;
+  pollMs: number;
+  maxMs: number;
+};
+
+const DONE_COMMAND = new Set(["completed", "complete", "failed", "aborted", "cancelled", "canceled"]);
+
 function asList(body: unknown, what: string): Rec[] {
   if (!Array.isArray(body)) throw new ArrError(`${what} response was not a list`);
   return body as Rec[];
@@ -286,8 +301,19 @@ export async function arrAdd(c: ArrClient, o: AddOptions): Promise<string> {
 }
 
 export async function arrSearch(c: ArrClient, o: SearchOptions): Promise<string> {
+  return (await startArrSearch(c, o)).started;
+}
+
+export async function startArrSearch(c: ArrClient, o: SearchOptions): Promise<SearchStart> {
   const current = await arrRequest(c, "GET", `${itemPath(c.app)}/${o.id}`, undefined, ARR_LIBRARY_TIMEOUT_MS);
-  if (current.status === 404) return `NOT SEARCHED — ${c.app} id=${o.id} is not in the library`;
+  if (current.status === 404) {
+    return {
+      started: `NOT SEARCHED — ${c.app} id=${o.id} is not in the library`,
+      commandId: null,
+      title: "",
+      status: "missing",
+    };
+  }
   const item = parseJson(current.text) as LookupItem | null | undefined;
   if (!isOk(current.status) || !item) throw new ArrError(`HTTP ${current.status} GET ${itemPath(c.app)}/${o.id}`);
 
@@ -307,13 +333,91 @@ export async function arrSearch(c: ArrClient, o: SearchOptions): Promise<string>
     const msg = body && typeof body === "object" && "message" in body ? body.message : res.text.slice(0, 500);
     throw new ArrError(`HTTP ${res.status} POST /api/v3/command (${msg})`);
   }
-  return [
-    `SEARCH ${c.app} id=${o.id} title=${JSON.stringify(item.title)} command=${JSON.stringify(command.name)}`,
-    typeof o.season === "number" ? `season=${o.season}` : "",
-    `commandId=${body.id ?? "?"} status=${body.status ?? "?"}`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const commandId = typeof body.id === "number" ? body.id : null;
+  const status = typeof body.status === "string" ? body.status : "?";
+  return {
+    started: [
+      `SEARCH ${c.app} id=${o.id} title=${JSON.stringify(item.title)} command=${JSON.stringify(command.name)}`,
+      typeof o.season === "number" ? `season=${o.season}` : "",
+      `commandId=${commandId ?? "?"} status=${status}`,
+    ]
+      .filter(Boolean)
+      .join("\n"),
+    commandId,
+    title: typeof item.title === "string" ? item.title : "",
+    status,
+  };
+}
+
+export function commandDone(status: string | undefined): boolean {
+  return DONE_COMMAND.has((status ?? "").trim().toLowerCase());
+}
+
+export async function readArrCommand(c: ArrClient, commandId: number): Promise<Rec> {
+  const res = await arrRequest(c, "GET", `/api/v3/command/${commandId}`, undefined, ARR_LIBRARY_TIMEOUT_MS);
+  const body = parseJson(res.text) as Rec | null | undefined;
+  if (!isOk(res.status) || !body) {
+    const msg = body && typeof body === "object" && "message" in body ? body.message : res.text.slice(0, 500);
+    throw new ArrError(`HTTP ${res.status} GET /api/v3/command/${commandId} (${msg})`);
+  }
+  return body;
+}
+
+export async function sleepMs(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error("aborted"));
+    };
+    if (signal?.aborted) onAbort();
+    else signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export async function waitForArrCommand(
+  c: ArrClient,
+  commandId: number,
+  timeoutMs: number,
+  pollMs: number,
+): Promise<Rec> {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  let last = await readArrCommand(c, commandId);
+  while (!commandDone(typeof last.status === "string" ? last.status : undefined) && Date.now() < deadline) {
+    await sleepMs(pollMs, c.signal);
+    last = await readArrCommand(c, commandId);
+  }
+  return last;
+}
+
+export async function searchSnapshot(c: ArrClient, title: string, command: Rec): Promise<string> {
+  const status = typeof command.status === "string" ? command.status : "?";
+  const result = typeof command.result === "string" ? command.result : "";
+  const message = typeof command.message === "string" ? command.message : "";
+  const lines = [
+    `SEARCH DONE ${c.app} commandId=${command.id ?? "?"} status=${status}` +
+      (result ? ` result=${JSON.stringify(result)}` : "") +
+      (message ? ` message=${JSON.stringify(message)}` : ""),
+  ];
+  try {
+    lines.push(await arrWanted(c, title || undefined));
+  } catch (e) {
+    lines.push(`WANTED error: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    const path =
+      c.app === "sonarr"
+        ? "/api/v3/queue?page=1&pageSize=20&includeUnknownSeriesItems=true"
+        : "/api/v3/queue?page=1&pageSize=20&includeUnknownMovieItems=true";
+    lines.push(summarizeQueue(c.app, await arrGetJson(c, path)));
+  } catch (e) {
+    lines.push(`QUEUE error: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return lines.join("\n");
 }
 
 export async function arrUpdate(c: ArrClient, o: UpdateOptions): Promise<string> {

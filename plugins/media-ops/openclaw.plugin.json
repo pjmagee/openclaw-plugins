@@ -1,7 +1,7 @@
 {
   "id": "media-ops",
   "name": "Media Ops (Sonarr, Radarr, Plex, NZBGet, qBittorrent)",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Typed tools for a media agent: Sonarr/Radarr lookup, add, search, quality and confirmed removal, read-only Plex, NZBGet and qBittorrent progress. Credentials are SecretInputs resolved by the gateway.",
   "enabledByDefault": false,
   "activation": {
@@ -67,6 +67,15 @@
         "additionalProperties": false,
         "properties": {
           "url": { "type": "string", "description": "qBittorrent WebUI base URL (default http://172.17.0.1:8123). Read-only; no writes." }
+        }
+      },
+      "searchFollowup": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "foregroundSeconds": { "type": "number", "description": "How long media_arr_search waits before returning STILL RUNNING (default 45)" },
+          "pollSeconds": { "type": "number", "description": "Command status poll interval (default 2)" },
+          "maxMinutes": { "type": "number", "description": "How long to keep waiting in the background before giving up (default 10)" }
         }
       }
     }

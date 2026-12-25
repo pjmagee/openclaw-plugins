@@ -13,7 +13,18 @@ import {
   type ArrApp,
   type ArrClient,
 } from "./arr.ts";
-import { arrAdd, arrLookup, arrSearch, arrUpdate, arrWanted, summarizeQueue } from "./arr-library.ts";
+import {
+  arrAdd,
+  arrLookup,
+  arrUpdate,
+  arrWanted,
+  commandDone,
+  searchSnapshot,
+  startArrSearch,
+  summarizeQueue,
+  waitForArrCommand,
+  type SearchFollowup,
+} from "./arr-library.ts";
 import { ConfirmGate, type RunContext } from "./confirm.ts";
 import { resolveEndpoints, SECRET_PATHS, type Endpoints } from "./config.ts";
 import {
@@ -49,10 +60,37 @@ import { errorMessage, formatBody, isOk, normalizeToolPath, parseJson, scrub, te
 
 const gate = new ConfirmGate();
 
-type Ctx = RunContext;
+type Ctx = RunContext & { agentId?: string };
 
 function ctxOf(c: OpenClawPluginToolContext | undefined): Ctx {
-  return { sessionKey: c?.sessionKey, runId: c?.runId };
+  return { sessionKey: c?.sessionKey, runId: c?.runId, agentId: c?.agentId };
+}
+
+type SystemRuntime = {
+  captureSessionEventTarget?: (agentId: string, sessionKey: string) => Promise<unknown>;
+  enqueueSessionEvent?: (
+    text: string,
+    opts: { agentId: string; sessionKey: string; expectedTarget?: unknown },
+  ) => { accepted: Promise<{ ok: boolean; error?: string }> };
+};
+
+function num(v: unknown, d: number, min: number, max: number): number {
+  return typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : d;
+}
+
+function searchFollowupOf(raw: unknown): SearchFollowup {
+  const r = raw && typeof raw === "object" ? (raw as { searchFollowup?: Record<string, unknown> }).searchFollowup : undefined;
+  return {
+    foregroundMs: num(r?.foregroundSeconds, 45, 0, 600) * 1000,
+    pollMs: num(r?.pollSeconds, 2, 0, 30) * 1000,
+    maxMs: num(r?.maxMinutes, 10, 1, 30) * 60_000,
+  };
+}
+
+function agentIdOf(ctx: Ctx): string {
+  if (ctx.agentId?.trim()) return ctx.agentId.trim();
+  const m = /^agent:([^:]+):/.exec(ctx.sessionKey ?? "");
+  return m?.[1] || "media";
 }
 
 function app(v: unknown): ArrApp | null {
@@ -274,12 +312,18 @@ export default function register(api: OpenClawPluginApi) {
     },
   });
 
-  reg({
-    name: "media_arr_search",
+  const followup = searchFollowupOf(api.pluginConfig);
+  const system = (api.runtime as { system?: SystemRuntime } | undefined)?.system;
+  const log = (m: string) => api.logger?.warn?.(m);
+
+  regWithCtx("media_arr_search", (ctx) => ({
     label: "Search for missing files",
     description:
       "Ask Sonarr or Radarr to search indexers again for a title already in the library, the same as Search Monitored / Search Movie in the UI. " +
-      "id is the library id from media_arr_find. Optional season is Sonarr-only.",
+      "id is the library id from media_arr_find. Optional season is Sonarr-only. " +
+      "Waits for the search to finish, then reports wanted/missing and queue. " +
+      "If it is still running, the result is STILL RUNNING: tell the channel the search is underway and end your turn; " +
+      "you are woken with the result when it finishes. Do not poll it or start the same search again.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -298,10 +342,65 @@ export default function register(api: OpenClawPluginApi) {
         if (typeof id === "string") return id;
         const c = await arrClient(a, signal);
         secrets.add(c.apiKey);
-        return arrSearch(c, { id, season: typeof params.season === "number" ? params.season : undefined });
+        const started = await startArrSearch(c, { id, season: typeof params.season === "number" ? params.season : undefined });
+        if (started.commandId == null) return started.started;
+
+        const sessionKey = ctx.sessionKey;
+        const agentId = agentIdOf(ctx);
+        let target: unknown;
+        const canWake = !!(sessionKey && system?.captureSessionEventTarget && system?.enqueueSessionEvent);
+        if (canWake) {
+          try {
+            target = await system!.captureSessionEventTarget!(agentId, sessionKey!);
+          } catch (e) {
+            log(`[media-ops] cannot capture session target: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        }
+
+        const finish = async (command: Record<string, unknown>) =>
+          `${started.started}\n${await searchSnapshot(c, started.title, command)}`;
+
+        if (commandDone(started.status)) {
+          return finish({ id: started.commandId, status: started.status });
+        }
+
+        const waitMs = target ? followup.foregroundMs : followup.maxMs;
+        const current = await waitForArrCommand(c, started.commandId, waitMs, followup.pollMs);
+        if (commandDone(typeof current.status === "string" ? current.status : undefined)) {
+          return finish(current);
+        }
+        if (!target) {
+          return `${started.started}\nSEARCH TIMEOUT commandId=${started.commandId} status=${current.status ?? "?"}`;
+        }
+
+        const startedAt = new Date().toISOString().slice(11, 16);
+        const background = { ...c, signal: undefined };
+        void (async () => {
+          try {
+            const done = await waitForArrCommand(background, started.commandId!, followup.maxMs, followup.pollMs);
+            const text =
+              `[media search finished — this is the result of the search you started at ${startedAt} UTC, not a new request]\n` +
+              `${started.started}\n${await searchSnapshot(background, started.title, done)}` +
+              "\n\nReport it to the channel now, in your own words. Never answer NO_REPLY to this.";
+            const receipt = system!.enqueueSessionEvent!(text, {
+              agentId,
+              sessionKey: sessionKey!,
+              expectedTarget: target,
+            });
+            const adm = await receipt.accepted;
+            if (!adm.ok) log(`[media-ops] wake refused for ${sessionKey}: ${adm.error ?? "unknown"}`);
+          } catch (e) {
+            log(`[media-ops] wake failed for ${sessionKey}: ${e instanceof Error ? e.message : String(e)}`);
+          }
+        })();
+        return (
+          `${started.started}\n` +
+          `STILL RUNNING — ${a} search for id=${id} (started ${startedAt} UTC). Tell the channel the search is underway and end your turn. ` +
+          "You will be woken with wanted/missing and queue when it finishes. Do not poll it or start the same search again."
+        );
       });
     },
-  });
+  }));
 
   reg({
     name: "media_arr_update",
