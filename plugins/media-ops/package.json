@@ -1,6 +1,6 @@
 {
   "name": "openclaw-media-ops",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "type": "module",
   "description": "OpenClaw plugin: Sonarr and Radarr library management, read-only Plex, NZBGet and qBittorrent, with SecretRef credentials and enforced delete confirmation",
   "license": "MIT",

@@ -481,6 +481,104 @@ describe("arr library helpers", () => {
     expect(out).toContain("progress=75%");
     expect(out).toContain('client="NZBGet"');
   });
+
+  it("includes the Sonarr import-block message", () => {
+    const out = summarizeQueue("sonarr", {
+      totalRecords: 1,
+      records: [
+        {
+          title: "Harry Potter S01E01",
+          seriesId: 122,
+          status: "completed",
+          trackedDownloadState: "importBlocked",
+          trackedDownloadStatus: "warning",
+          downloadClient: "NZBGet",
+          statusMessages: [{ messages: ["Automatic import is not possible."] }],
+        },
+      ],
+    });
+    expect(out).toContain("state=importBlocked");
+    expect(out).toContain('message="Automatic import is not possible."');
+  });
+});
+
+describe("media_arr_wanted and activity", () => {
+  const cfg = { sonarr: { url: "http://sonarr:8989", apiKey: SONARR_KEY } };
+
+  it("matches a series title even when the episode title does not contain it", async () => {
+    vi.stubGlobal("fetch", async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/v3/wanted/missing") {
+        expect(url.searchParams.get("includeSeries")).toBe("true");
+        return new Response(
+          JSON.stringify({
+            totalRecords: 2,
+            records: [
+              { id: 1, seriesId: 122, seasonNumber: 1, episodeNumber: 1, title: "The Boy Who Lived", series: { id: 122, title: "Harry Potter" } },
+              { id: 2, seriesId: 9, seasonNumber: 1, episodeNumber: 1, title: "Pilot", series: { id: 9, title: "Other Show" } },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("{}", { status: 404 });
+    });
+    const { call } = load(cfg);
+    const out = await call("media_arr_wanted", { app: "sonarr", query: "Harry Potter" });
+    expect(out).toContain('WANTED 1 matching query="Harry Potter" of 2 missing sonarr');
+    expect(out).toContain('title="Harry Potter"');
+    expect(out).toContain("The Boy Who Lived");
+    expect(out).not.toContain("Other Show");
+  });
+
+  it("reports a downloaded episode that Sonarr has not imported", async () => {
+    vi.stubGlobal("fetch", async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/v3/series") {
+        return new Response(JSON.stringify([{ id: 122, title: "Harry Potter", year: 2026, monitored: true }]), { status: 200 });
+      }
+      if (url.pathname === "/api/v3/wanted/missing") {
+        return new Response(
+          JSON.stringify({
+            totalRecords: 1,
+            records: [{ id: 11767, seriesId: 122, seasonNumber: 1, episodeNumber: 1, title: "The Boy Who Lived", series: { id: 122, title: "Harry Potter" } }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === "/api/v3/queue") {
+        return new Response(
+          JSON.stringify({
+            totalRecords: 1,
+            records: [
+              {
+                title: "Harry Potter S01E01",
+                seriesId: 122,
+                status: "completed",
+                trackedDownloadState: "importBlocked",
+                downloadClient: "NZBGet",
+                size: 100,
+                sizeleft: 0,
+                statusMessages: [{ messages: ["Automatic import is not possible."] }],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === "/api/v3/history/series") {
+        return new Response(JSON.stringify([{ date: "2026-12-25T14:10:13Z", eventType: "grabbed", sourceTitle: "Harry Potter S01E01" }]), { status: 200 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    const { call } = load(cfg);
+    const out = await call("media_arr_activity", { app: "sonarr", query: "Harry Potter" });
+    expect(out).toContain('ACTIVITY sonarr id=122 title="Harry Potter"');
+    expect(out).toContain("WANTED 1 matching id=122");
+    expect(out).toContain("state=importBlocked");
+    expect(out).toContain("Automatic import is not possible.");
+    expect(out).toContain("event=grabbed");
+  });
 });
 
 describe("media_arr_add", () => {
@@ -626,7 +724,7 @@ describe("media_arr_search and update", () => {
     const out = await call("media_arr_search", { app: "sonarr", id: 122 });
     expect(out).toContain("SEARCH sonarr id=122");
     expect(out).toContain("SEARCH DONE sonarr commandId=9 status=completed");
-    expect(out).toContain("WANTED 0 of 0 sonarr");
+    expect(out).toContain("WANTED 0 matching id=122 of 0 missing sonarr");
     expect(posts).toEqual([{ name: "SeriesSearch", seriesId: 122 }]);
   });
 
@@ -744,7 +842,7 @@ describe("qBittorrent progress", () => {
       qbittorrent: { url: "http://qbit:8123" },
     });
     const out = await call("media_progress", {});
-    expect(out).toContain("QUEUE 0 of 0 sonarr");
+    expect(out).toContain("QUEUE 0 matching of 0 sonarr");
     expect(out).toContain("=== qBittorrent ===");
     expect(out).toMatch(/qBittorrent ===\nerror:/);
   });

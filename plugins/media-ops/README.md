@@ -24,10 +24,11 @@ NOT DELETED
 | `media_arr_add` | `app`, `query?`, `externalId?`, `qualityProfile?`, `rootFolderPath?`, `monitored?`, `search?` | Add a series or movie with library defaults. Ambiguous titles are not added |
 | `media_arr_search` | `app`, `id`, `season?` | Search indexers again for missing files. Waits for the *arr command, then reports wanted/missing and queue. If it is still running, returns `STILL RUNNING` and wakes the same session with the result |
 | `media_arr_update` | `app`, `id`, `qualityProfile?`, `monitored?` | Change quality profile or monitoring. Id only shows current settings |
-| `media_arr_wanted` | `app`, `query?` | Wanted → Missing list. Read-only |
+| `media_arr_wanted` | `app`, `query?` | Wanted → Missing list. A query matches the series or movie title. Read-only |
+| `media_arr_activity` | `app`, `query?`, `id?` | One title's files, missing episodes, queue state including import blocks, and recent history. Read-only |
 | `media_arr_remove` | `app`, `id`, `confirm?`, `deleteFiles?`, `exclude?` | Remove one whole movie or series. Preview first; `confirm: true` only in a later turn |
 | `media_arr_api` | `app`, `method` (`GET`\|`POST`\|`PUT`\|`DELETE`), `path` (`/api/…`), `body?` (JSON string), `confirm?` | Anything else in the v3 API: queue details, history, calendar. `DELETE` only for a queue entry, with confirmation |
-| `media_progress` | none | Read-only download progress from *arr queues, NZBGet and qBittorrent |
+| `media_progress` | none | Read-only download progress from *arr queues, including import-block messages, plus NZBGet and qBittorrent |
 | `media_plex_search` | `query`, `type?` (`movie`\|`show`\|`season`\|`episode`), `limit?` | "Is it on Plex?" Library-owned matches only |
 | `media_plex_get` | `path` | Read-only `GET` against the Plex API |
 | `media_nzbget_health` | `historyLimit?` (40), `logLimit?` (30) | Server state, queue health, failed history items, recent warnings and errors |
