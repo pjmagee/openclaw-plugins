@@ -14,6 +14,7 @@ import {
   type ArrClient,
 } from "./arr.ts";
 import {
+  arrActivity,
   arrAdd,
   arrLookup,
   arrUpdate,
@@ -358,7 +359,7 @@ export default function register(api: OpenClawPluginApi) {
         }
 
         const finish = async (command: Record<string, unknown>) =>
-          `${started.started}\n${await searchSnapshot(c, started.title, command)}`;
+          `${started.started}\n${await searchSnapshot(c, started.title, command, id)}`;
 
         if (commandDone(started.status)) {
           return finish({ id: started.commandId, status: started.status });
@@ -380,7 +381,7 @@ export default function register(api: OpenClawPluginApi) {
             const done = await waitForArrCommand(background, started.commandId!, followup.maxMs, followup.pollMs);
             const text =
               `[media search finished — this is the result of the search you started at ${startedAt} UTC, not a new request]\n` +
-              `${started.started}\n${await searchSnapshot(background, started.title, done)}` +
+              `${started.started}\n${await searchSnapshot(background, started.title, done, id)}` +
               "\n\nReport it to the channel now, in your own words. Never answer NO_REPLY to this.";
             const receipt = system!.enqueueSessionEvent!(text, {
               agentId,
@@ -441,7 +442,7 @@ export default function register(api: OpenClawPluginApi) {
     name: "media_arr_wanted",
     label: "Missing monitored items",
     description:
-      "List monitored episodes (sonarr) or movies (radarr) that still have no file, the same as Wanted → Missing. Read-only. Optional query filters by title.",
+      "List monitored episodes (sonarr) or movies (radarr) that still have no file, the same as Wanted → Missing. Read-only. Optional query filters by series or movie title, including the series name. A missing episode can still be downloaded and waiting in the queue, so also call media_arr_activity or media_progress before saying nothing was found.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -463,10 +464,44 @@ export default function register(api: OpenClawPluginApi) {
   });
 
   reg({
+    name: "media_arr_activity",
+    label: "Title download and import status",
+    description:
+      "One read-only status for a library title: file count, missing episodes, Sonarr or Radarr queue rows including importBlocked and the status message, and recent grab/import history. " +
+      "Pass app and query, or app and library id. Use this for 'check again', 'did it download', 'is it in NZBGet', or 'why is it not in the library'. " +
+      "Do not answer those questions from memory or from media_arr_wanted alone.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["app"],
+      properties: {
+        app: APP_PARAM,
+        query: { type: "string", description: "Library title. Use this or id." },
+        id: { type: "integer", minimum: 1, description: "Library id from media_arr_find." },
+      },
+    },
+    async execute(_id, params, signal) {
+      return run(async (secrets) => {
+        const a = app(params.app);
+        if (!a) return "error: app must be sonarr or radarr";
+        const id = params.id === undefined ? undefined : positiveId(params.id, "id");
+        if (typeof id === "string") return id;
+        const c = await arrClient(a, signal);
+        secrets.add(c.apiKey);
+        return arrActivity(c, {
+          id,
+          query: typeof params.query === "string" ? params.query : undefined,
+        });
+      });
+    },
+  });
+
+  reg({
     name: "media_progress",
     label: "Download progress",
     description:
-      "Read-only download progress: Sonarr and Radarr queues (percent, client, import state), NZBGet queue health, and qBittorrent torrents. " +
+      "Read-only download progress: Sonarr and Radarr queues (percent, client, import state, and the queue status message), NZBGet queue health, and qBittorrent torrents. " +
+      "Call this before saying a download is missing, finished, or absent from NZBGet. For one title, media_arr_activity is the shorter check. " +
       "Sonarr and Radarr manage the library; this tool only watches the download clients.",
     parameters: { type: "object", additionalProperties: false, properties: {} },
     async execute(_id, _params, signal) {

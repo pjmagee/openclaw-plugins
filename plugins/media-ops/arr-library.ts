@@ -4,6 +4,8 @@ import {
   arrGetJson,
   arrRequest,
   ARR_LIBRARY_TIMEOUT_MS,
+  formatMatches,
+  matchByTitle,
   norm,
   type ArrApp,
   type ArrClient,
@@ -394,7 +396,7 @@ export async function waitForArrCommand(
   return last;
 }
 
-export async function searchSnapshot(c: ArrClient, title: string, command: Rec): Promise<string> {
+export async function searchSnapshot(c: ArrClient, title: string, command: Rec, id?: number): Promise<string> {
   const status = typeof command.status === "string" ? command.status : "?";
   const result = typeof command.result === "string" ? command.result : "";
   const message = typeof command.message === "string" ? command.message : "";
@@ -404,18 +406,19 @@ export async function searchSnapshot(c: ArrClient, title: string, command: Rec):
       (message ? ` message=${JSON.stringify(message)}` : ""),
   ];
   try {
-    lines.push(await arrWanted(c, title || undefined));
+    lines.push(await arrWanted(c, title || undefined, id));
   } catch (e) {
     lines.push(`WANTED error: ${e instanceof Error ? e.message : String(e)}`);
   }
   try {
-    const path =
-      c.app === "sonarr"
-        ? "/api/v3/queue?page=1&pageSize=20&includeUnknownSeriesItems=true"
-        : "/api/v3/queue?page=1&pageSize=20&includeUnknownMovieItems=true";
-    lines.push(summarizeQueue(c.app, await arrGetJson(c, path)));
+    lines.push(summarizeQueue(c.app, await arrGetJson(c, queuePath(c.app)), id));
   } catch (e) {
     lines.push(`QUEUE error: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  try {
+    if (typeof id === "number") lines.push(await arrHistory(c, id));
+  } catch (e) {
+    lines.push(`HISTORY error: ${e instanceof Error ? e.message : String(e)}`);
   }
   return lines.join("\n");
 }
@@ -459,26 +462,56 @@ export async function arrUpdate(c: ArrClient, o: UpdateOptions): Promise<string>
   ].join("\n");
 }
 
-export async function arrWanted(c: ArrClient, query?: string): Promise<string> {
-  const path =
-    c.app === "sonarr"
-      ? "/api/v3/wanted/missing?page=1&pageSize=30&sortKey=airDateUtc&sortDirection=descending&monitored=true"
-      : "/api/v3/wanted/missing?page=1&pageSize=30&sortKey=title&sortDirection=ascending&monitored=true";
-  const body = (await arrGetJson(c, path)) as Rec;
-  const records = Array.isArray(body.records) ? (body.records as Rec[]) : [];
-  const qn = query ? norm(query) : "";
-  const filtered = qn
-    ? records.filter((r) => {
-        const series = r.series && typeof r.series === "object" ? (r.series as Rec) : {};
-        return [r.title, series.title, r.movieTitle].some((v) => norm(v).includes(qn));
-      })
-    : records;
-  const lines = [`WANTED ${filtered.length} of ${body.totalRecords ?? records.length} ${c.app}`];
+function queuePath(app: ArrApp): string {
+  return app === "sonarr"
+    ? "/api/v3/queue?page=1&pageSize=50&includeUnknownSeriesItems=true"
+    : "/api/v3/queue?page=1&pageSize=50&includeUnknownMovieItems=true";
+}
+
+function wantedPath(app: ArrApp, page: number): string {
+  return app === "sonarr"
+    ? `/api/v3/wanted/missing?page=${page}&pageSize=50&sortKey=airDateUtc&sortDirection=descending&monitored=true&includeSeries=true`
+    : `/api/v3/wanted/missing?page=${page}&pageSize=50&sortKey=title&sortDirection=ascending&monitored=true`;
+}
+
+async function wantedRecords(c: ArrClient): Promise<{ records: Rec[]; total: number }> {
+  const records: Rec[] = [];
+  let total = 0;
+  for (let page = 1; page <= 8; page++) {
+    const body = (await arrGetJson(c, wantedPath(c.app, page))) as Rec;
+    const batch = Array.isArray(body.records) ? (body.records as Rec[]) : [];
+    total = typeof body.totalRecords === "number" ? body.totalRecords : records.length + batch.length;
+    records.push(...batch);
+    if (batch.length === 0 || records.length >= total) break;
+  }
+  return { records, total };
+}
+
+function recordSeriesId(r: Rec): number | undefined {
+  if (typeof r.seriesId === "number") return r.seriesId;
+  const series = r.series && typeof r.series === "object" ? (r.series as Rec) : {};
+  return typeof series.id === "number" ? series.id : undefined;
+}
+
+function wantedMatches(c: ArrClient, r: Rec, query: string, id?: number): boolean {
+  if (typeof id === "number") {
+    return c.app === "sonarr" ? recordSeriesId(r) === id : r.id === id;
+  }
+  const qn = norm(query);
+  if (!qn) return true;
+  const series = r.series && typeof r.series === "object" ? (r.series as Rec) : {};
+  return [r.title, series.title, r.movieTitle].some((v) => norm(v).includes(qn));
+}
+
+function formatWanted(c: ArrClient, records: Rec[], total: number, query?: string, id?: number): string {
+  const filtered = query || typeof id === "number" ? records.filter((r) => wantedMatches(c, r, query ?? "", id)) : records;
+  const scope = typeof id === "number" ? ` id=${id}` : query ? ` query=${JSON.stringify(query)}` : "";
+  const lines = [`WANTED ${filtered.length} matching${scope} of ${total} missing ${c.app}`];
   for (const r of filtered.slice(0, 30)) {
     if (c.app === "sonarr") {
       const series = r.series && typeof r.series === "object" ? (r.series as Rec) : {};
       lines.push(
-        `- seriesId=${r.seriesId ?? series.id ?? "?"} episodeId=${r.id ?? "?"} ` +
+        `- seriesId=${recordSeriesId(r) ?? "?"} episodeId=${r.id ?? "?"} ` +
           `title=${JSON.stringify(series.title ?? "")} S${r.seasonNumber ?? "?"}E${r.episodeNumber ?? "?"} ` +
           `${JSON.stringify(r.title ?? "")} air=${r.airDate ?? "?"}`,
       );
@@ -491,19 +524,98 @@ export async function arrWanted(c: ArrClient, query?: string): Promise<string> {
   return lines.join("\n");
 }
 
-export function summarizeQueue(app: ArrApp, body: unknown): string {
+export async function arrWanted(c: ArrClient, query?: string, id?: number): Promise<string> {
+  const { records, total } = await wantedRecords(c);
+  return formatWanted(c, records, total, query, id);
+}
+
+function queueMessages(r: Rec): string[] {
+  const groups = Array.isArray(r.statusMessages) ? r.statusMessages : [];
+  const out: string[] = [];
+  for (const group of groups) {
+    if (!group || typeof group !== "object") continue;
+    const messages = (group as Rec).messages;
+    if (!Array.isArray(messages)) continue;
+    for (const message of messages) if (typeof message === "string" && message.trim()) out.push(message.trim());
+  }
+  if (typeof r.errorMessage === "string" && r.errorMessage.trim()) out.push(r.errorMessage.trim());
+  return out;
+}
+
+export function summarizeQueue(app: ArrApp, body: unknown, id?: number): string {
   const rec = (body && typeof body === "object" ? body : {}) as Rec;
   const records = Array.isArray(rec.records) ? (rec.records as Rec[]) : [];
-  const lines = [`QUEUE ${records.length} of ${rec.totalRecords ?? records.length} ${app}`];
-  for (const r of records.slice(0, 20)) {
+  const filtered =
+    typeof id === "number"
+      ? records.filter((r) => (app === "sonarr" ? r.seriesId === id : r.movieId === id))
+      : records;
+  const scope = typeof id === "number" ? ` id=${id}` : "";
+  const lines = [`QUEUE ${filtered.length} matching${scope} of ${rec.totalRecords ?? records.length} ${app}`];
+  for (const r of filtered.slice(0, 20)) {
     const size = typeof r.size === "number" ? r.size : 0;
     const left = typeof r.sizeleft === "number" ? r.sizeleft : 0;
     const pct = size > 0 ? Math.max(0, Math.min(100, Math.round(((size - left) / size) * 100))) : null;
     lines.push(
       `- title=${JSON.stringify(r.title)} status=${r.status ?? "?"} state=${r.trackedDownloadState ?? "?"} ` +
-        `client=${JSON.stringify(r.downloadClient ?? "")} protocol=${r.protocol ?? "?"} ` +
+        `download=${r.trackedDownloadStatus ?? "?"} client=${JSON.stringify(r.downloadClient ?? "")} protocol=${r.protocol ?? "?"} ` +
         `progress=${pct == null ? "?" : `${pct}%`} sizeleft=${left} timeleft=${JSON.stringify(r.timeleft ?? "")}`,
     );
+    for (const message of queueMessages(r)) lines.push(`  message=${JSON.stringify(message)}`);
   }
+  return lines.join("\n");
+}
+
+async function arrHistory(c: ArrClient, id: number): Promise<string> {
+  const path =
+    c.app === "sonarr"
+      ? `/api/v3/history/series?seriesId=${id}&pageSize=15`
+      : `/api/v3/history/movie?movieId=${id}&pageSize=15`;
+  const body = await arrGetJson(c, path);
+  const records = Array.isArray(body) ? (body as Rec[]) : Array.isArray((body as Rec).records) ? ((body as Rec).records as Rec[]) : [];
+  const lines = [`HISTORY ${records.length} ${c.app} id=${id}`];
+  for (const r of records.slice(0, 15)) {
+    const quality = r.quality && typeof r.quality === "object" ? ((r.quality as Rec).quality as Rec | undefined) : undefined;
+    lines.push(
+      `- date=${r.date ?? "?"} event=${r.eventType ?? "?"} title=${JSON.stringify(r.sourceTitle ?? "")}` +
+        (quality?.name ? ` quality=${JSON.stringify(quality.name)}` : ""),
+    );
+  }
+  return lines.join("\n");
+}
+
+export async function arrActivity(c: ArrClient, o: { id?: number; query?: string }): Promise<string> {
+  const itemPath = c.app === "sonarr" ? "/api/v3/series" : "/api/v3/movie";
+  let item: Rec | undefined;
+  if (typeof o.id === "number") {
+    const current = await arrRequest(c, "GET", `${itemPath}/${o.id}`, undefined, ARR_LIBRARY_TIMEOUT_MS);
+    if (current.status === 404) return `NOT FOUND ${c.app} id=${o.id}`;
+    const body = parseJson(current.text) as Rec | null | undefined;
+    if (!isOk(current.status) || !body) throw new ArrError(`HTTP ${current.status} GET ${itemPath}/${o.id}`);
+    item = body;
+  } else {
+    const query = (o.query ?? "").trim();
+    if (!query) return "error: query or id is required";
+    const all = await arrGetJson(c, itemPath);
+    if (!Array.isArray(all)) throw new ArrError("library response was not a list");
+    const matches = matchByTitle(all as Parameters<typeof matchByTitle>[0], query);
+    if (matches.length === 0) return `NOT IN LIBRARY ${c.app} query=${JSON.stringify(query)}`;
+    if (matches.length > 1) return `${formatMatches(c.app, matches)}\nactivity needs one library id`;
+    item = matches[0] as Rec;
+  }
+  const id = typeof item.id === "number" ? item.id : undefined;
+  if (id === undefined) return `NOT FOUND ${c.app}`;
+  const stats = item.statistics && typeof item.statistics === "object" ? (item.statistics as Rec) : {};
+  const files =
+    c.app === "sonarr"
+      ? `${stats.episodeFileCount ?? "?"}/${stats.episodeCount ?? "?"} episode files`
+      : item.hasFile
+        ? "movie file present"
+        : "no movie file";
+  const lines = [
+    `ACTIVITY ${c.app} id=${id} title=${JSON.stringify(item.title)} monitored=${item.monitored} files=${files}`,
+  ];
+  lines.push(await arrWanted(c, undefined, id));
+  lines.push(summarizeQueue(c.app, await arrGetJson(c, queuePath(c.app)), id));
+  lines.push(await arrHistory(c, id));
   return lines.join("\n");
 }
