@@ -22,7 +22,7 @@ NOT DELETED
 | `media_arr_find` | `app` (`sonarr`\|`radarr`), `query` | Find a title already in the library by title, `Title YYYY`, library id or TVDB/TMDB id. Never deletes |
 | `media_arr_lookup` | `app`, `query?`, `externalId?` | Search TVDB/TMDB the way Add New does. Read-only |
 | `media_arr_add` | `app`, `query?`, `externalId?`, `qualityProfile?`, `rootFolderPath?`, `monitored?`, `search?` | Add a series or movie with library defaults. Ambiguous titles are not added |
-| `media_arr_search` | `app`, `id`, `season?` | Search indexers again for missing files |
+| `media_arr_search` | `app`, `id`, `season?` | Search indexers again for missing files. Waits for the *arr command, then reports wanted/missing and queue. If it is still running, returns `STILL RUNNING` and wakes the same session with the result |
 | `media_arr_update` | `app`, `id`, `qualityProfile?`, `monitored?` | Change quality profile or monitoring. Id only shows current settings |
 | `media_arr_wanted` | `app`, `query?` | Wanted → Missing list. Read-only |
 | `media_arr_remove` | `app`, `id`, `confirm?`, `deleteFiles?`, `exclude?` | Remove one whole movie or series. Preview first; `confirm: true` only in a later turn |
@@ -129,8 +129,8 @@ Verified against OpenClaw 2026.12.10:
 ## Install
 
 ```bash
-curl -LO https://github.com/pjmagee/openclaw-plugins/releases/download/media-ops-v0.2.0/openclaw-media-ops-0.2.0.tgz
-openclaw plugins install ./openclaw-media-ops-0.2.0.tgz
+curl -LO https://github.com/pjmagee/openclaw-plugins/releases/download/media-ops-v0.2.1/openclaw-media-ops-0.2.1.tgz
+openclaw plugins install ./openclaw-media-ops-0.2.1.tgz
 ```
 
 Restart the gateway after installing or changing secrets
