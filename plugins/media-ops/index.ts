@@ -27,7 +27,7 @@ import {
 } from "./nzbget.ts";
 import { formatPlexCall, plexGet, plexSearch, type PlexClient } from "./plex.ts";
 import { resolveSecret } from "./secrets.ts";
-import { errorMessage, formatBody, isOk, parseJson, scrub, textResult } from "./util.ts";
+import { errorMessage, formatBody, isOk, normalizeToolPath, parseJson, scrub, textResult } from "./util.ts";
 
 /**
  * media-ops — Sonarr, Radarr, Plex (read-only) and NZBGet as typed agent tools.
@@ -264,7 +264,11 @@ export default function register(api: OpenClawPluginApi) {
       properties: {
         app: APP_PARAM,
         method: { type: "string", enum: ["GET", "POST", "PUT", "DELETE"] },
-        path: { type: "string", description: "Path and query starting with /api/, e.g. /api/v3/movie?tmdbId=603" },
+        path: {
+          type: "string",
+          description:
+            "Path and query starting with /api/, e.g. /api/v3/movie?tmdbId=603 or /api/v3/series/lookup?term=Harry Potter. Spaces in query values are accepted.",
+        },
         body: { type: "string", description: "JSON request body as a string, for POST/PUT." },
         confirm: { type: "boolean", description: "DELETE only: true in a later turn after the user confirmed. Default false = preview." },
       },
@@ -275,10 +279,12 @@ export default function register(api: OpenClawPluginApi) {
         if (!a) return "error: app must be sonarr or radarr";
         const method = String(params.method ?? "");
         if (!["GET", "POST", "PUT", "DELETE"].includes(method)) return "error: method must be GET, POST, PUT or DELETE";
-        const path = typeof params.path === "string" ? params.path.trim() : "";
-        if (!path.startsWith("/api/") || /[\s\\]/.test(path) || path.includes("..")) {
-          return "error: path must start with /api/ (e.g. /api/v3/system/status)";
-        }
+        const normalized = normalizeToolPath(params.path, {
+          prefix: "/api/",
+          error: "error: path must start with /api/ (e.g. /api/v3/system/status)",
+        });
+        if (!normalized.ok) return normalized.error;
+        const path = normalized.path;
         let body: string | undefined;
         if (params.body !== undefined && params.body !== "") {
           if (method !== "POST" && method !== "PUT") return "error: body is only for POST or PUT";
@@ -367,15 +373,21 @@ export default function register(api: OpenClawPluginApi) {
       additionalProperties: false,
       required: ["path"],
       properties: {
-        path: { type: "string", description: "Path and query starting with /, e.g. /library/sections" },
+        path: {
+          type: "string",
+          description: "Path and query starting with /, e.g. /library/sections or /library/sections/1/all?title=Harry Potter. Spaces in query values are accepted.",
+        },
       },
     },
     async execute(_id, params, signal) {
       return run(async (secrets) => {
-        const path = typeof params.path === "string" ? params.path.trim() : "";
-        if (!path.startsWith("/") || path.startsWith("//") || /[\s\\]/.test(path) || path.includes("..")) {
-          return "error: path must start with / (e.g. /library/sections)";
-        }
+        const normalized = normalizeToolPath(params.path, {
+          prefix: "/",
+          rejectDoubleSlash: true,
+          error: "error: path must start with / (e.g. /library/sections)",
+        });
+        if (!normalized.ok) return normalized.error;
+        const path = normalized.path;
         const c = await plexClient(signal);
         secrets.add(c.token);
         const res = await plexGet(c, path);

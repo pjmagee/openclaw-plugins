@@ -1,7 +1,7 @@
 {
   "id": "media-ops",
   "name": "Media Ops (Sonarr, Radarr, Plex, NZBGet)",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Typed tools for a media agent: Sonarr/Radarr find, add and confirmed removal, read-only Plex, NZBGet health and confirmed queue edits. Credentials are SecretInputs resolved by the gateway.",
   "enabledByDefault": false,
   "activation": {

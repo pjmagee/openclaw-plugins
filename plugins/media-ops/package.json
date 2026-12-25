@@ -1,6 +1,6 @@
 {
   "name": "openclaw-media-ops",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "OpenClaw plugin: Sonarr, Radarr, Plex (read-only) and NZBGet as typed agent tools, with SecretRef credentials and enforced delete confirmation",
   "license": "MIT",

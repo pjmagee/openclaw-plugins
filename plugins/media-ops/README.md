@@ -45,6 +45,9 @@ The old scripts relied on the agent's instructions for these. The plugin enforce
   `DELETE` on anything but `/api/v3/queue/{id}`. After a confirmed removal the
   record is read again and must return 404.
 - **Plex is read-only.** `media_plex_get` and `media_plex_search` only send `GET`.
+- **Lookup query values may contain spaces.** `media_arr_api` and `media_plex_get`
+  accept paths such as `/api/v3/series/lookup?term=Harry Potter` and encode the
+  query before the request. Whitespace in the path itself is still rejected.
 - **No NZBGet `config`.** It returns every NZBGet option, passwords included, so
   it is not callable. Arbitrary RPC methods are not callable either.
 - **No secrets in output.** Credentials go in headers (`X-Api-Key`,

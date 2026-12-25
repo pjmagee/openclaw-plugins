@@ -93,3 +93,40 @@ export function bytes(n: unknown): string {
 export function trimSlash(url: string): string {
   return url.replace(/\/+$/, "");
 }
+
+const CONTROL_OR_DEL = /[\u0000-\u001f\u007f]/;
+
+export type NormalizedPath = { ok: true; path: string } | { ok: false; error: string };
+
+/**
+ * Accept an agent-supplied API path. Query values may contain spaces
+ * (`?term=Harry Potter`); those are percent-encoded before the request.
+ * The path before `?` still cannot contain whitespace, `..`, `\\`, `#` or
+ * control characters, so the old `/api/` prefix check stays a real guard.
+ */
+export function normalizeToolPath(
+  raw: unknown,
+  opts: { prefix: string; rejectDoubleSlash?: boolean; error: string },
+): NormalizedPath {
+  const path = typeof raw === "string" ? raw.trim() : "";
+  if (!path.startsWith(opts.prefix) || (opts.rejectDoubleSlash && path.startsWith("//"))) {
+    return { ok: false, error: opts.error };
+  }
+  if (path.includes("..") || path.includes("\\") || path.includes("#") || CONTROL_OR_DEL.test(path)) {
+    return { ok: false, error: opts.error };
+  }
+  const q = path.indexOf("?");
+  const pathname = q === -1 ? path : path.slice(0, q);
+  if (/\s/.test(pathname)) return { ok: false, error: opts.error };
+  return { ok: true, path: encodeToolPath(path) };
+}
+
+const URL_SAFE = /[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=]/;
+
+/** Encode illegal URL characters without turning an existing `%20` into `%2520`. */
+function encodeToolPath(path: string): string {
+  return path.replace(/%[0-9A-Fa-f]{2}|./gs, (chunk) => {
+    if (chunk.length === 3 || URL_SAFE.test(chunk)) return chunk;
+    return encodeURIComponent(chunk);
+  });
+}

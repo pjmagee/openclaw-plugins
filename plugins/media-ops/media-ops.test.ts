@@ -7,7 +7,7 @@ import { ConfirmGate, PREVIEW_TTL_MS } from "./confirm.ts";
 import { isProblem, summarizeHealth } from "./nzbget.ts";
 import { summarizeSearch } from "./plex.ts";
 import { resolveSecret } from "./secrets.ts";
-import { redactSecretFields, scrub } from "./util.ts";
+import { normalizeToolPath, redactSecretFields, scrub } from "./util.ts";
 
 const SONARR_KEY = "sonarr-key-0123456789";
 
@@ -288,6 +288,51 @@ describe("media_arr_api", () => {
       "error: plugins.entries.media-ops.config.radarr.apiKey is not set.",
     );
   });
+
+  it("accepts lookup terms with spaces and encodes them on the request", async () => {
+    const calls = stubFetch((url) =>
+      url.pathname === "/api/v3/series/lookup" ? { status: 200, body: [{ title: "Harry Potter", year: 2026 }] } : undefined,
+    );
+    const { call } = load(cfg);
+    const out = await call("media_arr_api", {
+      app: "sonarr",
+      method: "GET",
+      path: "/api/v3/series/lookup?term=Harry Potter",
+    });
+    expect(out.startsWith("HTTP 200 GET sonarr /api/v3/series/lookup?term=Harry%20Potter")).toBe(true);
+    expect(calls[0].url).toBe("http://sonarr:8989/api/v3/series/lookup?term=Harry%20Potter");
+  });
+
+  it("still rejects whitespace in the path before the query string", async () => {
+    const calls = stubFetch(() => ({ status: 200 }));
+    const { call } = load(cfg);
+    expect(await call("media_arr_api", { app: "sonarr", method: "GET", path: "/api/v3/series lookup" })).toMatch(
+      /path must start with \/api\//,
+    );
+    expect(calls.length).toBe(0);
+  });
+});
+
+describe("normalizeToolPath", () => {
+  const arr = { prefix: "/api/", error: "error: path must start with /api/" };
+
+  it("leaves an already-encoded lookup alone", () => {
+    expect(normalizeToolPath("/api/v3/series/lookup?term=Harry%20Potter", arr)).toEqual({
+      ok: true,
+      path: "/api/v3/series/lookup?term=Harry%20Potter",
+    });
+  });
+
+  it("rejects traversal and protocol-relative plex paths", () => {
+    expect(normalizeToolPath("/api/../secret", arr).ok).toBe(false);
+    expect(
+      normalizeToolPath("//evil/identity", {
+        prefix: "/",
+        rejectDoubleSlash: true,
+        error: "error: path must start with /",
+      }).ok,
+    ).toBe(false);
+  });
 });
 
 // ------------------------------------------------------------------ plex
@@ -320,6 +365,16 @@ describe("plex", () => {
     expect(calls[0].method).toBe("GET");
     expect(calls[0].url).toBe("http://plex:32400/identity");
     expect(calls[0].headers["X-Plex-Token"]).toBe("plex-token-xyz");
+  });
+
+  it("accepts plex query titles with spaces", async () => {
+    const calls = stubFetch((url) =>
+      url.pathname === "/library/sections/1/all" ? { status: 200, body: { MediaContainer: { size: 0 } } } : undefined,
+    );
+    const { call } = load({ plex: { url: "http://plex:32400", token: "plex-token-xyz" } });
+    const out = await call("media_plex_get", { path: "/library/sections/1/all?title=Harry Potter" });
+    expect(out.startsWith("HTTP 200 GET plex /library/sections/1/all?title=Harry%20Potter")).toBe(true);
+    expect(calls[0].url).toBe("http://plex:32400/library/sections/1/all?title=Harry%20Potter");
   });
 });
 
