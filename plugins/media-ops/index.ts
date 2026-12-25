@@ -5,6 +5,7 @@ import type {
 } from "openclaw/plugin-sdk/plugin-entry";
 import {
   arrFind,
+  arrGetJson,
   arrRemoveExecute,
   arrRemovePreview,
   arrRequest,
@@ -12,6 +13,7 @@ import {
   type ArrApp,
   type ArrClient,
 } from "./arr.ts";
+import { arrAdd, arrLookup, arrSearch, arrUpdate, arrWanted, summarizeQueue } from "./arr-library.ts";
 import { ConfirmGate, type RunContext } from "./confirm.ts";
 import { resolveEndpoints, SECRET_PATHS, type Endpoints } from "./config.ts";
 import {
@@ -26,11 +28,12 @@ import {
   type ReadMethod,
 } from "./nzbget.ts";
 import { formatPlexCall, plexGet, plexSearch, type PlexClient } from "./plex.ts";
+import { qbitProgress, type QbitClient } from "./qbit.ts";
 import { resolveSecret } from "./secrets.ts";
 import { errorMessage, formatBody, isOk, normalizeToolPath, parseJson, scrub, textResult } from "./util.ts";
 
 /**
- * media-ops — Sonarr, Radarr, Plex (read-only) and NZBGet as typed agent tools.
+ * media-ops — Sonarr, Radarr, Plex (read-only), NZBGet and qBittorrent as typed agent tools.
  *
  * Replaces the media agent's shell helpers (bin/arr*.sh, plex*.sh, nzbget*.sh)
  * so that agent no longer needs `exec`. Credentials come from this plugin's
@@ -65,7 +68,7 @@ const APP_PARAM = {
 export default function register(api: OpenClawPluginApi) {
   const ep: Endpoints = resolveEndpoints(api);
   api.logger?.info?.(
-    `[media-ops] sonarr=${ep.sonarrUrl} radarr=${ep.radarrUrl} plex=${ep.plexUrl} nzbget=${ep.nzbgetUrl}`,
+    `[media-ops] sonarr=${ep.sonarrUrl} radarr=${ep.radarrUrl} plex=${ep.plexUrl} nzbget=${ep.nzbgetUrl} qbit=${ep.qbitUrl}`,
   );
 
   // ------------------------------------------------------------ clients
@@ -86,6 +89,15 @@ export default function register(api: OpenClawPluginApi) {
     const pass = await resolveSecret(api, SECRET_PATHS.nzbgetPassword);
     if (!pass.ok) throw new Error(pass.error);
     return { base: ep.nzbgetUrl, user: ep.nzbgetUser, password: pass.value, signal };
+  }
+
+  function qbitClient(signal?: AbortSignal): QbitClient {
+    return { base: ep.qbitUrl, signal };
+  }
+
+  function positiveId(v: unknown, name: string): number | string {
+    if (typeof v !== "number" || !Number.isInteger(v) || v < 1) return `error: ${name} must be a positive integer`;
+    return v;
   }
 
   /**
@@ -112,7 +124,7 @@ export default function register(api: OpenClawPluginApi) {
     label: "Media stack status",
     description:
       "One health snapshot of the whole media stack: Sonarr and Radarr system status and download queues, " +
-      "Plex identity and libraries, and an NZBGet download-health summary. Read-only. " +
+      "Plex identity and libraries, NZBGet download health, and qBittorrent torrent progress. Read-only. " +
       "Use first for 'is everything up?', 'what is downloading?', or a stuck queue.",
     parameters: { type: "object", additionalProperties: false, properties: {} },
     async execute(_id, _params, signal) {
@@ -150,6 +162,7 @@ export default function register(api: OpenClawPluginApi) {
             secrets.add(c.password);
             return nzbgetHealth(c, 25, 20);
           }),
+          section("qBittorrent", 4000, () => qbitProgress(qbitClient(signal))),
         ]);
         return parts.join("\n");
       });
@@ -183,6 +196,209 @@ export default function register(api: OpenClawPluginApi) {
         const c = await arrClient(a, signal);
         secrets.add(c.apiKey);
         return arrFind(c, query);
+      });
+    },
+  });
+
+  reg({
+    name: "media_arr_lookup",
+    label: "Look up a title to add",
+    description:
+      "Search TVDB (sonarr) or TMDB (radarr) the way the Add New page does. Read-only. " +
+      "query is a title, optionally with a year. Returns matches with tvdbId/tmdbId, whether it is already in the library, " +
+      "the quality profiles, and the root folders. Use this before media_arr_add when the title is ambiguous.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["app"],
+      properties: {
+        app: APP_PARAM,
+        query: { type: "string", description: "Title, or 'Title YYYY'." },
+        externalId: { type: "integer", minimum: 1, description: "TVDB id for sonarr or TMDB id for radarr." },
+      },
+    },
+    async execute(_id, params, signal) {
+      return run(async (secrets) => {
+        const a = app(params.app);
+        if (!a) return "error: app must be sonarr or radarr";
+        const query = typeof params.query === "string" ? params.query : "";
+        const externalId = typeof params.externalId === "number" ? params.externalId : undefined;
+        if (!query.trim() && externalId === undefined) return "error: query or externalId is required";
+        const c = await arrClient(a, signal);
+        secrets.add(c.apiKey);
+        return arrLookup(c, query, externalId);
+      });
+    },
+  });
+
+  reg({
+    name: "media_arr_add",
+    label: "Add a series or movie",
+    description:
+      "Add a series (sonarr) or movie (radarr) the way the UI Add button does. " +
+      "Pass query, or externalId from media_arr_lookup when several titles match. " +
+      "The plugin fills quality profile, root folder, monitored and search-on-add from the library defaults unless you override them. " +
+      "If several titles match, nothing is added and the lookup list is returned.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["app"],
+      properties: {
+        app: APP_PARAM,
+        query: { type: "string", description: "Title, or 'Title YYYY'." },
+        externalId: { type: "integer", minimum: 1, description: "TVDB id for sonarr or TMDB id for radarr." },
+        qualityProfile: { type: "string", description: "Quality profile name or id. Default: the profile most of the library already uses." },
+        rootFolderPath: { type: "string", description: "Root folder path. Default: the only root folder, if there is one." },
+        monitored: { type: "boolean", description: "Default true." },
+        search: { type: "boolean", description: "Search for missing episodes or the movie after adding. Default true." },
+      },
+    },
+    async execute(_id, params, signal) {
+      return run(async (secrets) => {
+        const a = app(params.app);
+        if (!a) return "error: app must be sonarr or radarr";
+        const query = typeof params.query === "string" ? params.query : "";
+        const externalId = typeof params.externalId === "number" ? params.externalId : undefined;
+        if (!query.trim() && externalId === undefined) return "error: query or externalId is required";
+        const c = await arrClient(a, signal);
+        secrets.add(c.apiKey);
+        return arrAdd(c, {
+          query,
+          externalId,
+          qualityProfile: typeof params.qualityProfile === "string" ? params.qualityProfile : undefined,
+          rootFolderPath: typeof params.rootFolderPath === "string" ? params.rootFolderPath : undefined,
+          monitored: params.monitored === false ? false : true,
+          search: params.search === false ? false : true,
+        });
+      });
+    },
+  });
+
+  reg({
+    name: "media_arr_search",
+    label: "Search for missing files",
+    description:
+      "Ask Sonarr or Radarr to search indexers again for a title already in the library, the same as Search Monitored / Search Movie in the UI. " +
+      "id is the library id from media_arr_find. Optional season is Sonarr-only.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["app", "id"],
+      properties: {
+        app: APP_PARAM,
+        id: { type: "integer", minimum: 1, description: "Library id from media_arr_find." },
+        season: { type: "integer", minimum: 0, description: "Sonarr only: search one season instead of the whole series." },
+      },
+    },
+    async execute(_id, params, signal) {
+      return run(async (secrets) => {
+        const a = app(params.app);
+        if (!a) return "error: app must be sonarr or radarr";
+        const id = positiveId(params.id, "id");
+        if (typeof id === "string") return id;
+        const c = await arrClient(a, signal);
+        secrets.add(c.apiKey);
+        return arrSearch(c, { id, season: typeof params.season === "number" ? params.season : undefined });
+      });
+    },
+  });
+
+  reg({
+    name: "media_arr_update",
+    label: "Change quality or monitoring",
+    description:
+      "Change a library series or movie the way the UI edit dialog does: quality profile and/or monitored. " +
+      "Call with only app and id to see the current settings and the available quality profiles. " +
+      "qualityProfile is a profile name or id.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["app", "id"],
+      properties: {
+        app: APP_PARAM,
+        id: { type: "integer", minimum: 1, description: "Library id from media_arr_find." },
+        qualityProfile: { type: "string", description: "Quality profile name or id." },
+        monitored: { type: "boolean" },
+      },
+    },
+    async execute(_id, params, signal) {
+      return run(async (secrets) => {
+        const a = app(params.app);
+        if (!a) return "error: app must be sonarr or radarr";
+        const id = positiveId(params.id, "id");
+        if (typeof id === "string") return id;
+        const c = await arrClient(a, signal);
+        secrets.add(c.apiKey);
+        return arrUpdate(c, {
+          id,
+          qualityProfile: typeof params.qualityProfile === "string" ? params.qualityProfile : undefined,
+          monitored: typeof params.monitored === "boolean" ? params.monitored : undefined,
+        });
+      });
+    },
+  });
+
+  reg({
+    name: "media_arr_wanted",
+    label: "Missing monitored items",
+    description:
+      "List monitored episodes (sonarr) or movies (radarr) that still have no file, the same as Wanted → Missing. Read-only. Optional query filters by title.",
+    parameters: {
+      type: "object",
+      additionalProperties: false,
+      required: ["app"],
+      properties: {
+        app: APP_PARAM,
+        query: { type: "string", description: "Optional title filter." },
+      },
+    },
+    async execute(_id, params, signal) {
+      return run(async (secrets) => {
+        const a = app(params.app);
+        if (!a) return "error: app must be sonarr or radarr";
+        const c = await arrClient(a, signal);
+        secrets.add(c.apiKey);
+        return arrWanted(c, typeof params.query === "string" ? params.query : undefined);
+      });
+    },
+  });
+
+  reg({
+    name: "media_progress",
+    label: "Download progress",
+    description:
+      "Read-only download progress: Sonarr and Radarr queues (percent, client, import state), NZBGet queue health, and qBittorrent torrents. " +
+      "Sonarr and Radarr manage the library; this tool only watches the download clients.",
+    parameters: { type: "object", additionalProperties: false, properties: {} },
+    async execute(_id, _params, signal) {
+      return run(async (secrets) => {
+        const section = async (title: string, f: () => Promise<string>) => {
+          try {
+            return `=== ${title} ===\n${await f()}`;
+          } catch (e) {
+            return `=== ${title} ===\nerror: ${errorMessage(e)}`;
+          }
+        };
+        const queue = async (a: ArrApp) => {
+          const c = await arrClient(a, signal);
+          secrets.add(c.apiKey);
+          const path =
+            a === "sonarr"
+              ? "/api/v3/queue?page=1&pageSize=20&includeUnknownSeriesItems=true"
+              : "/api/v3/queue?page=1&pageSize=20&includeUnknownMovieItems=true";
+          return summarizeQueue(a, await arrGetJson(c, path));
+        };
+        const parts = await Promise.all([
+          section("Sonarr queue", () => queue("sonarr")),
+          section("Radarr queue", () => queue("radarr")),
+          section("NZBGet", async () => {
+            const c = await nzbClient(signal);
+            secrets.add(c.password);
+            return nzbgetHealth(c, 15, 10);
+          }),
+          section("qBittorrent", () => qbitProgress(qbitClient(signal))),
+        ]);
+        return parts.join("\n");
       });
     },
   });
@@ -251,9 +467,8 @@ export default function register(api: OpenClawPluginApi) {
   regWithCtx("media_arr_api", (ctx) => ({
     label: "Sonarr/Radarr API",
     description:
-      "Call the Sonarr (TV) or Radarr (movies) v3 API for anything the other tools do not cover: lookup and add a title " +
-      "(GET /api/v3/series/lookup?term=… then POST /api/v3/series; GET /api/v3/movie/lookup?term=… then POST /api/v3/movie), " +
-      "monitor/unmonitor (PUT), queue, history, wanted, commands (POST /api/v3/command). " +
+      "Call the Sonarr (TV) or Radarr (movies) v3 API for anything the other tools do not cover: queue details, history, calendar, episode lists. " +
+      "Adding, searching, quality changes and missing lists have their own tools. " +
       "Removing a movie or series is NOT done here: use media_arr_remove. DELETE is only accepted for a download-queue entry " +
       "(/api/v3/queue/{id}?removeFromClient=…&blocklist=…), and it needs a preview call first and confirm=true in a later turn after the user's yes. " +
       "Credential fields in responses are redacted.",

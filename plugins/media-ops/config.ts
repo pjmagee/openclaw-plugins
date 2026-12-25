@@ -24,6 +24,7 @@ export type Endpoints = {
   plexUrl: string;
   nzbgetUrl: string;
   nzbgetUser: string;
+  qbitUrl: string;
 };
 
 type RawCfg = {
@@ -31,6 +32,7 @@ type RawCfg = {
   radarr?: { url?: unknown };
   plex?: { url?: unknown };
   nzbget?: { url?: unknown; username?: unknown };
+  qbittorrent?: { url?: unknown };
 };
 
 function str(v: unknown, fallback: string): string {
@@ -45,5 +47,6 @@ export function resolveEndpoints(api: OpenClawPluginApi): Endpoints {
     plexUrl: trimSlash(str(raw.plex?.url, "http://172.17.0.1:32400")),
     nzbgetUrl: trimSlash(str(raw.nzbget?.url, "http://172.17.0.1:6789")),
     nzbgetUser: str(raw.nzbget?.username, "nzbget"),
+    qbitUrl: trimSlash(str(raw.qbittorrent?.url, "http://172.17.0.1:8123")),
   };
 }

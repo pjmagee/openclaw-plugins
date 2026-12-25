@@ -1,8 +1,8 @@
 {
   "name": "openclaw-media-ops",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
-  "description": "OpenClaw plugin: Sonarr, Radarr, Plex (read-only) and NZBGet as typed agent tools, with SecretRef credentials and enforced delete confirmation",
+  "description": "OpenClaw plugin: Sonarr and Radarr library management, read-only Plex, NZBGet and qBittorrent, with SecretRef credentials and enforced delete confirmation",
   "license": "MIT",
   "author": "Patrick Magee",
   "repository": {
@@ -13,10 +13,12 @@
   "files": [
     "index.ts",
     "arr.ts",
+    "arr-library.ts",
     "config.ts",
     "confirm.ts",
     "nzbget.ts",
     "plex.ts",
+    "qbit.ts",
     "secrets.ts",
     "util.ts",
     "dist/",
@@ -30,6 +32,7 @@
     "radarr",
     "plex",
     "nzbget",
+    "qbittorrent",
     "media"
   ],
   "peerDependencies": {

@@ -1,7 +1,8 @@
 # media-ops — Sonarr, Radarr, Plex and NZBGet as agent tools
 
-Typed tools for a media-librarian agent: find, add and remove titles in Sonarr and
-Radarr, check Plex (read-only), and diagnose NZBGet downloads. It replaces a set
+Typed tools for a media-librarian agent: add, search, re-profile and remove titles
+in Sonarr and Radarr the way the UI does, check Plex (read-only), and watch NZBGet
+and qBittorrent download progress. It replaces a set
 of shell helpers (`arr.sh`, `arr-find.sh`, `arr-remove.sh`, `arr-status.sh`,
 `plex.sh`, `plex-search.sh`, `nzbget.sh`, `nzbget-health.sh`) that the agent ran
 through `exec`. With this plugin the agent no longer needs `exec`, and the
@@ -17,10 +18,16 @@ NOT DELETED
 
 | Tool | Parameters | What it does |
 |------|------------|--------------|
-| `media_status` | none | Sonarr/Radarr system status and queues, Plex identity and libraries, NZBGet health. One snapshot |
+| `media_status` | none | Sonarr/Radarr system status and queues, Plex identity and libraries, NZBGet health, qBittorrent progress. One snapshot |
 | `media_arr_find` | `app` (`sonarr`\|`radarr`), `query` | Find a title already in the library by title, `Title YYYY`, library id or TVDB/TMDB id. Never deletes |
+| `media_arr_lookup` | `app`, `query?`, `externalId?` | Search TVDB/TMDB the way Add New does. Read-only |
+| `media_arr_add` | `app`, `query?`, `externalId?`, `qualityProfile?`, `rootFolderPath?`, `monitored?`, `search?` | Add a series or movie with library defaults. Ambiguous titles are not added |
+| `media_arr_search` | `app`, `id`, `season?` | Search indexers again for missing files |
+| `media_arr_update` | `app`, `id`, `qualityProfile?`, `monitored?` | Change quality profile or monitoring. Id only shows current settings |
+| `media_arr_wanted` | `app`, `query?` | Wanted → Missing list. Read-only |
 | `media_arr_remove` | `app`, `id`, `confirm?`, `deleteFiles?`, `exclude?` | Remove one whole movie or series. Preview first; `confirm: true` only in a later turn |
-| `media_arr_api` | `app`, `method` (`GET`\|`POST`\|`PUT`\|`DELETE`), `path` (`/api/…`), `body?` (JSON string), `confirm?` | Anything else in the v3 API: lookup and add, monitor, queue, history, commands. `DELETE` only for a queue entry, with confirmation |
+| `media_arr_api` | `app`, `method` (`GET`\|`POST`\|`PUT`\|`DELETE`), `path` (`/api/…`), `body?` (JSON string), `confirm?` | Anything else in the v3 API: queue details, history, calendar. `DELETE` only for a queue entry, with confirmation |
+| `media_progress` | none | Read-only download progress from *arr queues, NZBGet and qBittorrent |
 | `media_plex_search` | `query`, `type?` (`movie`\|`show`\|`season`\|`episode`), `limit?` | "Is it on Plex?" Library-owned matches only |
 | `media_plex_get` | `path` | Read-only `GET` against the Plex API |
 | `media_nzbget_health` | `historyLimit?` (40), `logLimit?` (30) | Server state, queue health, failed history items, recent warnings and errors |
@@ -90,6 +97,7 @@ The old scripts relied on the agent's instructions for these. The plugin enforce
 | `nzbget.url` | `http://172.17.0.1:6789` | without `/jsonrpc` |
 | `nzbget.username` | `nzbget` | plain string |
 | `nzbget.password` | none | SecretInput |
+| `qbittorrent.url` | `http://172.17.0.1:8123` | Read-only WebUI. No credential when the subnet whitelist allows the gateway |
 
 The defaults are the Docker bridge gateway, the host as seen from inside the
 OpenClaw container. A service with no credential configured fails only its own
@@ -121,8 +129,8 @@ Verified against OpenClaw 2026.12.10:
 ## Install
 
 ```bash
-curl -LO https://github.com/pjmagee/openclaw-plugins/releases/download/media-ops-v0.1.0/openclaw-media-ops-0.1.0.tgz
-openclaw plugins install ./openclaw-media-ops-0.1.0.tgz
+curl -LO https://github.com/pjmagee/openclaw-plugins/releases/download/media-ops-v0.2.0/openclaw-media-ops-0.2.0.tgz
+openclaw plugins install ./openclaw-media-ops-0.2.0.tgz
 ```
 
 Restart the gateway after installing or changing secrets

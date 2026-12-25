@@ -1,8 +1,8 @@
 {
   "id": "media-ops",
-  "name": "Media Ops (Sonarr, Radarr, Plex, NZBGet)",
-  "version": "0.1.1",
-  "description": "Typed tools for a media agent: Sonarr/Radarr find, add and confirmed removal, read-only Plex, NZBGet health and confirmed queue edits. Credentials are SecretInputs resolved by the gateway.",
+  "name": "Media Ops (Sonarr, Radarr, Plex, NZBGet, qBittorrent)",
+  "version": "0.2.0",
+  "description": "Typed tools for a media agent: Sonarr/Radarr lookup, add, search, quality and confirmed removal, read-only Plex, NZBGet and qBittorrent progress. Credentials are SecretInputs resolved by the gateway.",
   "enabledByDefault": false,
   "activation": {
     "onStartup": true
@@ -61,6 +61,13 @@
           "username": { "type": "string", "description": "NZBGet control username (default nzbget)" },
           "password": { "$ref": "#/$defs/secretInput", "description": "NZBGet control password: a SecretRef or a plain string" }
         }
+      },
+      "qbittorrent": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": { "type": "string", "description": "qBittorrent WebUI base URL (default http://172.17.0.1:8123). Read-only; no writes." }
+        }
       }
     }
   },
@@ -84,8 +91,14 @@
     "tools": [
       "media_status",
       "media_arr_find",
+      "media_arr_lookup",
+      "media_arr_add",
+      "media_arr_search",
+      "media_arr_update",
+      "media_arr_wanted",
       "media_arr_remove",
       "media_arr_api",
+      "media_progress",
       "media_plex_search",
       "media_plex_get",
       "media_nzbget_health",

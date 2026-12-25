@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpenClawPluginApi, OpenClawToolDefinition } from "openclaw/plugin-sdk/plugin-entry";
 import register from "./index.ts";
 import { formatMatches, matchByTitle, removePaths } from "./arr.ts";
+import { chooseLookup, resolveProfile, resolveRoot, summarizeQueue } from "./arr-library.ts";
+import { summarizeTorrents } from "./qbit.ts";
 import { ConfirmGate, PREVIEW_TTL_MS } from "./confirm.ts";
 import { isProblem, summarizeHealth } from "./nzbget.ts";
 import { summarizeSearch } from "./plex.ts";
@@ -440,5 +442,242 @@ describe("nzbget", () => {
   it("media_nzbget_query has no config method", async () => {
     const { call } = load({ nzbget: { password: "x" } });
     expect(await call("media_nzbget_query", { method: "config" })).toMatch(/method must be one of/);
+  });
+});
+
+// ------------------------------------------------------------------ UI-style library
+
+describe("arr library helpers", () => {
+  it("picks a unique exact title and asks when Dune matches two years", () => {
+    const items = [
+      { title: "Dune", year: 2021, tmdbId: 438631 },
+      { title: "Dune", year: 1984, tmdbId: 841 },
+      { title: "Harry Potter", year: 2026, tvdbId: 433637 },
+    ];
+    expect(chooseLookup(items, "Harry Potter", undefined, "sonarr").match?.tvdbId).toBe(433637);
+    expect(chooseLookup(items, "Dune", undefined, "radarr").match).toBeUndefined();
+    expect(chooseLookup(items, "Dune 2021", undefined, "radarr").match?.tmdbId).toBe(438631);
+    expect(chooseLookup(items, undefined, 841, "radarr").match?.year).toBe(1984);
+  });
+
+  it("resolves quality profiles and a single root folder", () => {
+    const profiles = [
+      { id: 1, name: "1080p up to 2160p" },
+      { id: 4, name: "1080p" },
+    ];
+    expect(resolveProfile(profiles, undefined, profiles[1]).id).toBe(4);
+    expect(resolveProfile(profiles, "1080p", profiles[0]).id).toBe(4);
+    expect(resolveRoot([{ path: "/data/series" }], undefined).path).toBe("/data/series");
+  });
+
+  it("summarises queue percent from size and sizeleft", () => {
+    const out = summarizeQueue("sonarr", {
+      totalRecords: 1,
+      records: [{ title: "Show S01E01", status: "queued", trackedDownloadState: "downloading", downloadClient: "NZBGet", protocol: "usenet", size: 100, sizeleft: 25, timeleft: "00:10:00" }],
+    });
+    expect(out).toContain("progress=75%");
+    expect(out).toContain('client="NZBGet"');
+  });
+});
+
+describe("media_arr_add", () => {
+  const cfg = {
+    sonarr: { url: "http://sonarr:8989", apiKey: SONARR_KEY },
+    radarr: { url: "http://radarr:7878", apiKey: "radarr-key-0123456789" },
+  };
+
+  function stubLibrary(app: "sonarr" | "radarr") {
+    const posts: unknown[] = [];
+    const calls: Array<{ method: string; url: string; body?: string }> = [];
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      const method = init.method ?? "GET";
+      calls.push({ method, url: input, body: typeof init.body === "string" ? init.body : undefined });
+      const json = (status: number, body: unknown) =>
+        new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+
+      if (app === "sonarr") {
+        if (url.pathname === "/api/v3/series/lookup") {
+          const term = url.searchParams.get("term") ?? "";
+          if (term === "Harry Potter" || term === "tvdb:433637") {
+            return json(200, [
+              { title: "Harry Potter", year: 2026, tvdbId: 433637, seriesType: "standard" },
+              { title: "Harry Potter: Wizards of Baking", year: 2024, tvdbId: 450159 },
+            ]);
+          }
+          if (term === "Dune Show") {
+            return json(200, [
+              { title: "Dune Show", year: 2021, tvdbId: 1 },
+              { title: "Dune Show", year: 1984, tvdbId: 2 },
+            ]);
+          }
+          return json(200, []);
+        }
+        if (url.pathname === "/api/v3/qualityprofile") {
+          return json(200, [
+            { id: 1, name: "1080p up to 2160p" },
+            { id: 4, name: "1080p" },
+          ]);
+        }
+        if (url.pathname === "/api/v3/rootfolder") return json(200, [{ id: 2, path: "/data/series" }]);
+        if (url.pathname === "/api/v3/series" && method === "GET") {
+          return json(200, [{ id: 1, title: "Alien: Earth", qualityProfileId: 4 }]);
+        }
+        if (url.pathname === "/api/v3/series" && method === "POST") {
+          posts.push(JSON.parse(String(init.body)));
+          return json(201, { id: 123, title: "Harry Potter", year: 2026, path: "/data/series/Harry Potter" });
+        }
+      } else {
+        if (url.pathname === "/api/v3/movie/lookup") {
+          return json(200, [{ title: "Dune", year: 2021, tmdbId: 438631 }]);
+        }
+        if (url.pathname === "/api/v3/qualityprofile") {
+          return json(200, [
+            { id: 1, name: "Any" },
+            { id: 4, name: "HD-1080p" },
+          ]);
+        }
+        if (url.pathname === "/api/v3/rootfolder") return json(200, [{ id: 2, path: "/data/movies" }]);
+        if (url.pathname === "/api/v3/movie" && method === "GET") {
+          return json(200, [{ id: 9, title: "Arrival", qualityProfileId: 4 }]);
+        }
+        if (url.pathname === "/api/v3/movie" && method === "POST") {
+          posts.push(JSON.parse(String(init.body)));
+          return json(201, { id: 77, title: "Dune", year: 2021, path: "/data/movies/Dune (2021)" });
+        }
+      }
+      return json(404, { message: "not found" });
+    });
+    return { calls, posts };
+  }
+
+  it("adds a unique Sonarr title with the library default profile and root", async () => {
+    const { posts } = stubLibrary("sonarr");
+    const { call } = load(cfg);
+    const out = await call("media_arr_add", { app: "sonarr", query: "Harry Potter" });
+    expect(out).toContain('ADDED sonarr id=123 year=2026 title="Harry Potter"');
+    expect(out).toContain('quality="1080p"');
+    expect(out).toContain('root="/data/series"');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({
+      tvdbId: 433637,
+      qualityProfileId: 4,
+      rootFolderPath: "/data/series",
+      monitored: true,
+      addOptions: { searchForMissingEpisodes: true, monitor: "all" },
+    });
+  });
+
+  it("does not add when the lookup is ambiguous", async () => {
+    const { posts } = stubLibrary("sonarr");
+    const { call } = load(cfg);
+    const out = await call("media_arr_add", { app: "sonarr", query: "Dune Show" });
+    expect(out).toContain("NOT ADDED");
+    expect(out).toContain("tvdbId=1");
+    expect(posts).toHaveLength(0);
+  });
+
+  it("adds a Radarr movie with HD-1080p and /data/movies", async () => {
+    const { posts } = stubLibrary("radarr");
+    const { call } = load(cfg);
+    const out = await call("media_arr_add", { app: "radarr", query: "Dune 2021" });
+    expect(out).toContain('ADDED radarr id=77 year=2021 title="Dune"');
+    expect(out).toContain('quality="HD-1080p"');
+    expect(posts[0]).toMatchObject({
+      tmdbId: 438631,
+      qualityProfileId: 4,
+      rootFolderPath: "/data/movies",
+      minimumAvailability: "released",
+      addOptions: { searchForMovie: true },
+    });
+  });
+});
+
+describe("media_arr_search and update", () => {
+  const cfg = { sonarr: { url: "http://sonarr:8989", apiKey: SONARR_KEY } };
+
+  it("posts SeriesSearch for a library id", async () => {
+    const posts: unknown[] = [];
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      const method = init.method ?? "GET";
+      if (url.pathname === "/api/v3/series/122" && method === "GET") {
+        return new Response(JSON.stringify({ id: 122, title: "Harry Potter" }), { status: 200 });
+      }
+      if (url.pathname === "/api/v3/command" && method === "POST") {
+        posts.push(JSON.parse(String(init.body)));
+        return new Response(JSON.stringify({ id: 9, status: "queued", name: "SeriesSearch" }), { status: 201 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    const { call } = load(cfg);
+    const out = await call("media_arr_search", { app: "sonarr", id: 122 });
+    expect(out).toContain("SEARCH sonarr id=122");
+    expect(posts).toEqual([{ name: "SeriesSearch", seriesId: 122 }]);
+  });
+
+  it("changes a quality profile by name", async () => {
+    let putBody: Record<string, unknown> | undefined;
+    vi.stubGlobal("fetch", async (input: string, init: RequestInit = {}) => {
+      const url = new URL(input);
+      const method = init.method ?? "GET";
+      if (url.pathname === "/api/v3/series/122" && method === "GET") {
+        return new Response(JSON.stringify({ id: 122, title: "Harry Potter", qualityProfileId: 1, monitored: true }), { status: 200 });
+      }
+      if (url.pathname === "/api/v3/qualityprofile") {
+        return new Response(
+          JSON.stringify([
+            { id: 1, name: "1080p up to 2160p" },
+            { id: 4, name: "1080p" },
+          ]),
+          { status: 200 },
+        );
+      }
+      if (url.pathname === "/api/v3/series" && method === "GET") {
+        return new Response(JSON.stringify([{ id: 1, qualityProfileId: 4 }]), { status: 200 });
+      }
+      if (url.pathname === "/api/v3/series/122" && method === "PUT") {
+        putBody = JSON.parse(String(init.body));
+        return new Response(JSON.stringify(putBody), { status: 202 });
+      }
+      return new Response("{}", { status: 404 });
+    });
+    const { call } = load(cfg);
+    const out = await call("media_arr_update", { app: "sonarr", id: 122, qualityProfile: "1080p" });
+    expect(out).toContain('quality="1080p"');
+    expect(putBody?.qualityProfileId).toBe(4);
+  });
+});
+
+describe("qBittorrent progress", () => {
+  it("formats torrent percent without writing", () => {
+    const out = summarizeTorrents("v5.0", { dl_info_speed: 10, up_info_speed: 2, connection_status: "connected" }, [
+      { name: "Movie", state: "downloading", progress: 0.42, dlspeed: 10, eta: 30, category: "radarr", size: 100 },
+    ]);
+    expect(out).toContain("progress=42%");
+    expect(out).toContain('name="Movie"');
+  });
+
+  it("media_progress reports a down qBittorrent without failing the queues", async () => {
+    vi.stubGlobal("fetch", async (input: string) => {
+      const url = new URL(input);
+      if (url.pathname === "/api/v3/queue") {
+        return new Response(JSON.stringify({ totalRecords: 0, records: [] }), { status: 200 });
+      }
+      if (url.pathname === "/jsonrpc") {
+        return new Response(JSON.stringify({ result: url.href.includes("jsonrpc") ? {} : [] }), { status: 200 });
+      }
+      throw new Error("connect ECONNREFUSED");
+    });
+    const { call } = load({
+      sonarr: { url: "http://sonarr:8989", apiKey: SONARR_KEY },
+      radarr: { url: "http://radarr:7878", apiKey: "radarr-key-0123456789" },
+      nzbget: { url: "http://nzb:6789", password: "nzb-pass-123" },
+      qbittorrent: { url: "http://qbit:8123" },
+    });
+    const out = await call("media_progress", {});
+    expect(out).toContain("QUEUE 0 of 0 sonarr");
+    expect(out).toContain("=== qBittorrent ===");
+    expect(out).toMatch(/qBittorrent ===\nerror:/);
   });
 });

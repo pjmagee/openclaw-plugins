@@ -124,7 +124,7 @@ export function matchByTitle(items: ArrItem[], query: string): ArrItem[] {
 
 export class ArrError extends Error {}
 
-async function getJson(c: ArrClient, path: string): Promise<unknown> {
+export async function arrGetJson(c: ArrClient, path: string): Promise<unknown> {
   const res = await arrRequest(c, "GET", path, undefined, ARR_LIBRARY_TIMEOUT_MS);
   const body = parseJson(res.text);
   if (!isOk(res.status)) {
@@ -154,10 +154,10 @@ export async function arrFind(c: ArrClient, query: string): Promise<string> {
     const byId = await arrRequest(c, "GET", `${itemPath}/${q}`, undefined, ARR_LIBRARY_TIMEOUT_MS);
     if (byId.status === 200) add(parseJson(byId.text));
     else if (byId.status !== 404) throw new ArrError(`HTTP ${byId.status} GET ${itemPath}/${q}`);
-    const external = await getJson(c, `${itemPath}?${externalName}=${q}`);
+    const external = await arrGetJson(c, `${itemPath}?${externalName}=${q}`);
     if (Array.isArray(external)) external.forEach(add);
     if (found.size === 0) {
-      const all = await getJson(c, itemPath);
+      const all = await arrGetJson(c, itemPath);
       if (!Array.isArray(all)) throw new ArrError("library response was not a list");
       for (const item of all as ArrItem[]) {
         if (titlesOf(item).some((t) => t.includes(qn))) add(item);
@@ -166,7 +166,7 @@ export async function arrFind(c: ArrClient, query: string): Promise<string> {
     return formatMatches(c.app, sortMatches(found.values()));
   }
 
-  const all = await getJson(c, itemPath);
+  const all = await arrGetJson(c, itemPath);
   if (!Array.isArray(all)) throw new ArrError("library response was not a list");
   return formatMatches(c.app, matchByTitle(all as ArrItem[], q));
 }
